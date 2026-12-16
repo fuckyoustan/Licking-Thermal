@@ -4,14 +4,41 @@ use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 
 pub const MODPATH: &str = "/data/adb/modules/LickingT";
 pub const LOG_FILE: &str = "/data/adb/modules/LickingT/LickT.log";
 
-pub fn log(tag: &str, level: &str, msg: &str) {
-    let line = format!("[{}] [{}] [{}] {}\n", timestamp(), tag, level, msg);
+static CURRENT_TAG: OnceLock<Mutex<String>> = OnceLock::new();
+
+fn tag_cell() -> &'static Mutex<String> {
+    CURRENT_TAG.get_or_init(|| Mutex::new("service".to_string()))
+}
+
+/// Set the tag used by every following log line ("service", "aggressive", ...).
+pub fn set_tag(tag: &str) {
+    if let Ok(mut guard) = tag_cell().lock() {
+        *guard = tag.to_string();
+    }
+}
+
+fn current_tag() -> String {
+    tag_cell()
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| "service".to_string())
+}
+
+pub fn log(level: &str, msg: &str) {
+    let line = format!(
+        "[{}] [{}] [{}] {}\n",
+        timestamp(),
+        current_tag(),
+        level,
+        msg
+    );
     if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(LOG_FILE) {
         let _ = f.write_all(line.as_bytes());
     }
@@ -55,8 +82,34 @@ pub fn read_trim<P: AsRef<Path>>(p: P) -> String {
     read_raw(p).trim().to_string()
 }
 
+fn preview(content: &[u8]) -> String {
+    let text = String::from_utf8_lossy(content);
+    let flat = text.replace('\n', "\\n");
+    if flat.chars().count() > 80 {
+        format!("{}...", flat.chars().take(80).collect::<String>())
+    } else {
+        flat
+    }
+}
+
+fn display_cmd(cmd: &str, args: &[&str]) -> String {
+    let mut out = cmd.to_string();
+    for arg in args {
+        out.push(' ');
+        out.push_str(arg);
+    }
+    out
+}
+
 pub fn set_mode<P: AsRef<Path>>(p: P, mode: u32) {
-    let _ = fs::set_permissions(p.as_ref(), fs::Permissions::from_mode(mode));
+    let path = p.as_ref();
+    match fs::set_permissions(path, fs::Permissions::from_mode(mode)) {
+        Ok(_) => log("INFO", &format!("chmod {:o} {}", mode, path.display())),
+        Err(e) => log(
+            "ERROR",
+            &format!("chmod {:o} {} failed: {}", mode, path.display(), e),
+        ),
+    }
 }
 
 pub fn add_write_bit<P: AsRef<Path>>(p: P) {
@@ -70,61 +123,151 @@ pub fn add_write_bit<P: AsRef<Path>>(p: P) {
 pub fn put<P: AsRef<Path>>(p: P, val: &str) {
     let path = p.as_ref();
     if !path.is_file() {
+        log(
+            "WARNING",
+            &format!("write {} = '{}' skipped: file not found", path.display(), val),
+        );
         return;
     }
-    let _ = fs::write(path, val);
+    match fs::write(path, val) {
+        Ok(_) => log("INFO", &format!("write {} = '{}'", path.display(), val)),
+        Err(e) => log(
+            "ERROR",
+            &format!("write {} = '{}' failed: {}", path.display(), val, e),
+        ),
+    }
 }
 
 /// echo "$val" > "$p"  (trailing newline, only if regular file exists)
 pub fn echo<P: AsRef<Path>>(p: P, val: &str) {
     let path = p.as_ref();
     if !path.is_file() {
+        log(
+            "WARNING",
+            &format!("echo {} = '{}' skipped: file not found", path.display(), val),
+        );
         return;
     }
-    let _ = fs::write(path, format!("{}\n", val));
+    match fs::write(path, format!("{}\n", val)) {
+        Ok(_) => log("INFO", &format!("echo {} = '{}'", path.display(), val)),
+        Err(e) => log(
+            "ERROR",
+            &format!("echo {} = '{}' failed: {}", path.display(), val, e),
+        ),
+    }
 }
 
 /// Miyabi mode used by aggressive/amature: chmod 644 then write (no newline)
 pub fn put644<P: AsRef<Path>>(p: P, val: &str) {
     let path = p.as_ref();
     if !path.is_file() {
+        log(
+            "WARNING",
+            &format!("put644 {} = '{}' skipped: file not found", path.display(), val),
+        );
         return;
     }
     set_mode(path, 0o644);
-    let _ = fs::write(path, val);
+    match fs::write(path, val) {
+        Ok(_) => log("INFO", &format!("write {} = '{}'", path.display(), val)),
+        Err(e) => log(
+            "ERROR",
+            &format!("write {} = '{}' failed: {}", path.display(), val, e),
+        ),
+    }
 }
 
 /// Miyabi mode used by balance: write (no newline) then chmod 444
 pub fn put444<P: AsRef<Path>>(p: P, val: &str) {
     let path = p.as_ref();
     if !path.is_file() {
+        log(
+            "WARNING",
+            &format!("put444 {} = '{}' skipped: file not found", path.display(), val),
+        );
         return;
     }
-    let _ = fs::write(path, val);
+    match fs::write(path, val) {
+        Ok(_) => log("INFO", &format!("write {} = '{}'", path.display(), val)),
+        Err(e) => log(
+            "ERROR",
+            &format!("write {} = '{}' failed: {}", path.display(), val, e),
+        ),
+    }
     set_mode(path, 0o444);
 }
 
 /// plain overwrite, creates the file if needed (state/config files)
 pub fn write_file<P: AsRef<Path>>(p: P, content: impl AsRef<[u8]>) {
-    let _ = fs::write(p.as_ref(), content);
+    let path = p.as_ref();
+    let bytes = content.as_ref();
+    match fs::write(path, bytes) {
+        Ok(_) => log(
+            "INFO",
+            &format!(
+                "writefile {} <- '{}' ({} bytes)",
+                path.display(),
+                preview(bytes),
+                bytes.len()
+            ),
+        ),
+        Err(e) => log(
+            "ERROR",
+            &format!("writefile {} failed: {}", path.display(), e),
+        ),
+    }
 }
 
 pub fn run(cmd: &str, args: &[&str]) -> bool {
-    Command::new(cmd)
+    let display = display_cmd(cmd, args);
+    match Command::new(cmd)
         .args(args)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+    {
+        Ok(status) if status.success() => {
+            log("INFO", &format!("exec ok: {}", display));
+            true
+        }
+        Ok(status) => {
+            let code = status
+                .code()
+                .map(|c| c.to_string())
+                .unwrap_or_else(|| "signal".to_string());
+            log("ERROR", &format!("exec failed (exit {}): {}", code, display));
+            false
+        }
+        Err(e) => {
+            log("ERROR", &format!("exec error: {}: {}", display, e));
+            false
+        }
+    }
 }
 
 pub fn run_out(cmd: &str, args: &[&str]) -> String {
-    Command::new(cmd)
-        .args(args)
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
-        .unwrap_or_default()
+    match Command::new(cmd).args(args).output() {
+        Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).to_string(),
+        Ok(o) => {
+            let code = o
+                .status
+                .code()
+                .map(|c| c.to_string())
+                .unwrap_or_else(|| "signal".to_string());
+            log(
+                "ERROR",
+                &format!("exec failed (exit {}): {}", code, display_cmd(cmd, args)),
+            );
+            String::from_utf8_lossy(&o.stdout).to_string()
+        }
+        Err(e) => {
+            log(
+                "ERROR",
+                &format!("exec error: {}: {}", display_cmd(cmd, args), e),
+            );
+            String::new()
+        }
+    }
 }
 
 /// Recursively collect regular files below `root` that match `pred`.
@@ -174,7 +317,10 @@ pub fn find_nested_dir(root: &str, parent: &str, name: &str) -> Option<PathBuf> 
             let fname = entry.file_name().to_string_lossy().to_string();
             if fname == name {
                 if let Some(p) = path.parent() {
-                    if p.file_name().map(|n| n.to_string_lossy() == parent).unwrap_or(false) {
+                    if p.file_name()
+                        .map(|n| n.to_string_lossy() == parent)
+                        .unwrap_or(false)
+                    {
                         return Some(path);
                     }
                 }

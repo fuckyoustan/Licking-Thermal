@@ -7,39 +7,35 @@ mod ops;
 mod universal;
 mod util;
 
-use std::env;
-
 fn main() {
-    let args: Vec<String> = env::args().collect();
-    let command = args.get(1).map(String::as_str).unwrap_or("daemon");
+    let args: Vec<String> = std::env::args().collect();
+    let command = args.get(1).map(|s| s.as_str()).unwrap_or("daemon");
 
     match command {
-        "daemon" => daemon::run_daemon(),
-        "aggressive" => {
-            let caps = chip::detect();
-            let policy = args.get(2).map(String::as_str).unwrap_or("");
-            let zone = args.get(3).map(String::as_str).unwrap_or("");
-            aggressive::run(&caps, policy, zone);
+        "daemon" => {
+            daemon::run_daemon();
         }
-        "amature" => {
+        "aggressive" | "amature" => {
             let caps = chip::detect();
-            let policy = args.get(2).map(String::as_str).unwrap_or("");
-            let zone = args.get(3).map(String::as_str).unwrap_or("");
-            amature::run(&caps, policy, zone);
+            let policy = args.get(2).cloned().unwrap_or_default();
+            let zone = args.get(3).cloned().unwrap_or_default();
+            if command == "aggressive" {
+                aggressive::run(&caps, &policy, &zone);
+            } else {
+                amature::run(&caps, &policy, &zone);
+            }
         }
         "balance" => {
             let caps = chip::detect();
             balance::run(&caps);
         }
         "detect" => {
+            util::set_tag("detect");
             let caps = chip::detect();
-            println!(
-                "soc={:?} mali={} miui={}",
-                caps.soc, caps.mali, caps.miui
-            );
+            println!("{}", caps.describe());
         }
-        other => {
-            eprintln!("LickT: unknown mode '{}'", other);
+        _ => {
+            eprintln!("LickT: unknown mode '{}'", command);
             std::process::exit(2);
         }
     }

@@ -8,11 +8,18 @@ const VIRTUAL_THERMAL: &str = "/sys/devices/virtual/thermal";
 /// apply_policy / MILF & amature policy write: chmod 644 then echo (newline).
 pub fn zone_policy(policy: &str) {
     if policy.is_empty() {
+        log("INFO", "zone_policy: policy empty, skip");
         return;
     }
     let Ok(rd) = fs::read_dir("/sys/class/thermal") else {
+        log("ERROR", "zone_policy: cannot read /sys/class/thermal");
         return;
     };
+    log(
+        "INFO",
+        &format!("zone_policy: applying '{}' to thermal_zone*/policy", policy),
+    );
+    let mut count = 0usize;
     for entry in rd.flatten() {
         if !entry
             .file_name()
@@ -25,7 +32,16 @@ pub fn zone_policy(policy: &str) {
         if path.is_file() {
             set_mode(&path, 0o644);
             echo(&path, policy);
+            count += 1;
         }
+    }
+    if count == 0 {
+        log("WARNING", "zone_policy: no thermal_zone*/policy found");
+    } else {
+        log(
+            "SUCCESS",
+            &format!("zone_policy: applied to {} zone(s)", count),
+        );
     }
 }
 
@@ -48,9 +64,22 @@ fn virtual_thermal_named(names: &[&str]) -> Vec<PathBuf> {
 
 /// SweetyFox1
 pub fn sweety_fox1() {
-    for file in virtual_thermal_files() {
+    let files = virtual_thermal_files();
+    log(
+        "INFO",
+        &format!(
+            "sweety_fox1: chmod 000 on {} file(s) under {}",
+            files.len(),
+            VIRTUAL_THERMAL
+        ),
+    );
+    if files.is_empty() {
+        log("WARNING", "sweety_fox1: no files found under virtual/thermal");
+    }
+    for file in files {
         set_mode(&file, 0o000);
     }
+    log("SUCCESS", "sweety_fox1: done");
 }
 
 /// SweetyFox2
@@ -58,17 +87,36 @@ pub fn sweety_fox2() {
     let dummy = format!("{}/FuckTemp", MODPATH);
     if !is_file(&dummy) {
         write_file(&dummy, "30000\n");
+    } else {
+        log("INFO", &format!("sweety_fox2: dummy {} already exists", dummy));
     }
-    for file in virtual_thermal_named(&["temp"]) {
+    let files = virtual_thermal_named(&["temp"]);
+    log(
+        "INFO",
+        &format!("sweety_fox2: bind-mounting dummy over {} temp file(s)", files.len()),
+    );
+    if files.is_empty() {
+        log("WARNING", "sweety_fox2: no temp files found under virtual/thermal");
+    }
+    for file in files {
         if let Some(target) = file.to_str() {
             run("mount", &["--bind", &dummy, target]);
         }
     }
+    log("SUCCESS", "sweety_fox2: done");
 }
 
 /// LolaTaylor
 pub fn lola_taylor() {
-    for file in virtual_thermal_named(&["mode", "thm_enable"]) {
+    let files = virtual_thermal_named(&["mode", "thm_enable"]);
+    log(
+        "INFO",
+        &format!("lola_taylor: disabling {} virtual/thermal control file(s)", files.len()),
+    );
+    if files.is_empty() {
+        log("WARNING", "lola_taylor: no mode/thm_enable file found");
+    }
+    for file in files {
         let name = file
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
@@ -76,11 +124,20 @@ pub fn lola_taylor() {
         set_mode(&file, 0o644);
         echo(&file, if name == "mode" { "disabled" } else { "0" });
     }
+    log("SUCCESS", "lola_taylor: done");
 }
 
 /// AliceaFox
 pub fn alicea_fox() {
-    for file in virtual_thermal_named(&["mode", "thm_enable"]) {
+    let files = virtual_thermal_named(&["mode", "thm_enable"]);
+    log(
+        "INFO",
+        &format!("alicea_fox: enabling {} virtual/thermal control file(s)", files.len()),
+    );
+    if files.is_empty() {
+        log("WARNING", "alicea_fox: no mode/thm_enable file found");
+    }
+    for file in files {
         let name = file
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
@@ -88,22 +145,45 @@ pub fn alicea_fox() {
         echo(&file, if name == "mode" { "enabled" } else { "1" });
         set_mode(&file, 0o444);
     }
+    log("SUCCESS", "alicea_fox: done");
 }
 
 /// HitomiTanaka1
 pub fn hitomi_tanaka1() {
-    for file in virtual_thermal_files() {
+    let files = virtual_thermal_files();
+    log(
+        "INFO",
+        &format!(
+            "hitomi_tanaka1: chmod 644 on {} file(s) under {}",
+            files.len(),
+            VIRTUAL_THERMAL
+        ),
+    );
+    if files.is_empty() {
+        log("WARNING", "hitomi_tanaka1: no files found under virtual/thermal");
+    }
+    for file in files {
         set_mode(&file, 0o644);
     }
+    log("SUCCESS", "hitomi_tanaka1: done");
 }
 
 /// HitomiTanaka2
 pub fn hitomi_tanaka2() {
-    for file in virtual_thermal_named(&["temp"]) {
+    let files = virtual_thermal_named(&["temp"]);
+    log(
+        "INFO",
+        &format!("hitomi_tanaka2: umounting {} temp file(s)", files.len()),
+    );
+    if files.is_empty() {
+        log("INFO", "hitomi_tanaka2: no temp files found under virtual/thermal");
+    }
+    for file in files {
         if let Some(target) = file.to_str() {
             run("umount", &[target]);
         }
     }
+    log("SUCCESS", "hitomi_tanaka2: done");
 }
 
 fn init_dirs() -> Vec<&'static str> {
@@ -155,7 +235,11 @@ fn init_service_names<F: Fn(&str) -> bool>(predicate: F) -> Vec<String> {
 
 /// AiUehara (aggressive/amature) and MelenaTara (balance).
 pub fn init_thermal(action: &str) {
+    log("INFO", &format!("init_thermal: {} thermal services", action));
     let names = init_service_names(|line| line.contains("thermal"));
+    if names.is_empty() {
+        log("INFO", "init_thermal: no matching thermal service found in init files");
+    }
     for name in names {
         if action == "stop" {
             run("stop", &[&name]);
@@ -165,12 +249,17 @@ pub fn init_thermal(action: &str) {
             run("setprop", &["ctl.start", &name]);
         }
     }
+    log("SUCCESS", &format!("init_thermal: {} done", action));
 }
 
 /// NicoleMurkovski (aggressive/amature) and FunkyTown (balance).
 pub fn mqsas(action: &str) {
     let status = run_out("service", &["check", "miui.mqsas.IMQSNative"]);
     if status.contains("not found") {
+        log(
+            "INFO",
+            "mqsas: miui.mqsas.IMQSNative not found on this ROM, skip",
+        );
         return;
     }
     let names = init_service_names(|line| {
@@ -180,6 +269,18 @@ pub fn mqsas(action: &str) {
             .trim_start();
         rest.starts_with("miui") || rest.contains("thermal")
     });
+    log(
+        "INFO",
+        &format!(
+            "mqsas: {} service(s) via miui.mqsas.IMQSNative ({}), services=[{}]",
+            names.len(),
+            action,
+            names.join(", ")
+        ),
+    );
+    if names.is_empty() {
+        log("INFO", "mqsas: no matching miui/thermal service name found");
+    }
     for name in names {
         run(
             "service",
@@ -202,6 +303,7 @@ pub fn mqsas(action: &str) {
             ],
         );
     }
+    log("SUCCESS", &format!("mqsas: {} done", action));
 }
 
 fn thermal_libs() -> Vec<PathBuf> {
@@ -224,26 +326,47 @@ pub fn hal_bind() {
     let dummy = format!("{}/FuckingThermal", MODPATH);
     if !is_file(&dummy) {
         write_file(&dummy, "\n");
+    } else {
+        log("INFO", &format!("hal_bind: dummy {} already exists", dummy));
     }
-    for file in thermal_libs() {
+    let files = thermal_libs();
+    log(
+        "INFO",
+        &format!("hal_bind: bind-mounting dummy over {} thermal library file(s)", files.len()),
+    );
+    if files.is_empty() {
+        log("WARNING", "hal_bind: no thermal/throttl library file found");
+    }
+    for file in files {
         if let Some(target) = file.to_str() {
             run("mount", &["--bind", &dummy, target]);
         }
     }
+    log("SUCCESS", "hal_bind: done");
 }
 
 /// EvaAngelina
 pub fn hal_umount() {
-    for file in thermal_libs() {
+    let files = thermal_libs();
+    log(
+        "INFO",
+        &format!("hal_umount: umounting {} thermal library file(s)", files.len()),
+    );
+    if files.is_empty() {
+        log("INFO", "hal_umount: no thermal/throttl library file found");
+    }
+    for file in files {
         if let Some(target) = file.to_str() {
             run("umount", &[target]);
         }
     }
+    log("SUCCESS", "hal_umount: done");
 }
 
 /// KitanoMina
 pub fn cpu_online() {
     let Ok(rd) = fs::read_dir("/sys/devices/system/cpu") else {
+        log("ERROR", "cpu_online: cannot read /sys/devices/system/cpu");
         return;
     };
     let mut cores: Vec<PathBuf> = Vec::new();
@@ -261,13 +384,23 @@ pub fn cpu_online() {
         }
     }
     cores.sort();
-
+    log(
+        "INFO",
+        &format!("cpu_online: checking {} core(s) online state", cores.len()),
+    );
+    let mut woke = 0usize;
     for core in cores {
         if read_trim(&core) == "0" {
+            log("INFO", &format!("cpu_online: {} is offline, bringing online", core.display()));
             set_mode(&core, 0o644);
             echo(&core, "1");
+            woke += 1;
         }
     }
+    log(
+        "SUCCESS",
+        &format!("cpu_online: done ({} offline core(s) brought online)", woke),
+    );
 }
 
 /// Helper for the fast charge scanner used by the daemon.
@@ -289,9 +422,15 @@ pub fn fast_charge_scan(value: &str) {
     let mut files = Vec::new();
     collect_files("/sys/kernel", &predicate, &mut files);
     collect_files("/sys/class", &predicate, &mut files);
-    for file in dedupe(files) {
+    let files = dedupe(files);
+    log(
+        "INFO",
+        &format!("fast_charge_scan: setting {} node(s) to '{}'", files.len(), value),
+    );
+    for file in files {
         put(&file, value);
     }
+    log("SUCCESS", &format!("fast_charge_scan: done (value={})", value));
 }
 
 /// DISABLE_PANIC block of service.sh.
@@ -314,15 +453,25 @@ pub fn panic_scan() {
     let mut files = Vec::new();
     collect_files("/proc/sys", &predicate, &mut files);
     collect_files("/sys", &predicate, &mut files);
-    for file in dedupe(files) {
+    let files = dedupe(files);
+    log(
+        "INFO",
+        &format!("panic_scan: writing 0 to {} panic/tracing related node(s)", files.len()),
+    );
+    for file in files {
         panic_write(&file);
     }
     panic_write(Path::new("/proc/sys/kernel/printk"));
     panic_write(Path::new("/proc/sys/kernel/printk_devkmsg"));
+    log("SUCCESS", "panic_scan: done");
 }
 
 fn panic_write(path: &Path) {
     if !path.is_file() {
+        log(
+            "WARNING",
+            &format!("panic_scan: {} not found, skip", path.display()),
+        );
         return;
     }
     let value = if path.ends_with("printk") {
@@ -338,11 +487,17 @@ fn panic_write(path: &Path) {
 
 /// I/O queue tuning loop of service.sh.
 pub fn block_queue() {
-    for device in sorted_entries("/sys/block") {
+    let devices = sorted_entries("/sys/block");
+    log(
+        "INFO",
+        &format!("block_queue: tuning queue for {} block device(s)", devices.len()),
+    );
+    for device in devices {
         let queue = device.join("queue");
         put(queue.join("iostats"), "0");
         put(queue.join("rotational"), "0");
         put(queue.join("add_random"), "0");
         put(queue.join("iosched").join("slice_idle"), "0");
     }
+    log("SUCCESS", "block_queue: done");
 }
