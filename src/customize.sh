@@ -74,6 +74,21 @@ echo "$FILTERED_PKGS" | sed 's/package://g' > "$FILTER_FILE"
 sleep 0.3
 ui_print ""
 ui_print "======================================"
+ui_print "              BINARY SETUP             "
+ui_print "======================================"
+case "$ARCH" in
+    arm64) BIN_NAME="licking-thermal-arm64" ;;
+    arm)   BIN_NAME="licking-thermal-arm" ;;
+    *)     abort "! Unsupported architecture: $ARCH" ;;
+esac
+ui_print " Architecture : $ARCH"
+mv -f "$MODPATH/system/bin/$BIN_NAME" "$MODPATH/system/bin/licking-thermal"
+rm -f "$MODPATH/system/bin/licking-thermal-arm" "$MODPATH/system/bin/licking-thermal-arm64"
+set_perm "$MODPATH/system/bin/licking-thermal" 0 0 0755
+ui_print " Installed    : /system/bin/licking-thermal"
+sleep 0.3
+ui_print ""
+ui_print "======================================"
 ui_print "             FINALIZATION              "
 ui_print "======================================"
 ui_print " Installation completed successfully"

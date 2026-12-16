@@ -1,0 +1,19 @@
+[package]
+name = "licking-thermal"
+version = "15.1.0"
+edition = "2021"
+description = "Licking Thermal - unified thermal control daemon"
+license = "GPL-3.0"
+
+[[bin]]
+name = "licking-thermal"
+path = "src/main.rs"
+
+[dependencies]
+
+[profile.release]
+opt-level = "z"
+lto = true
+panic = "abort"
+codegen-units = 1
+strip = "symbols"
