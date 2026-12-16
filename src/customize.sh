@@ -82,8 +82,24 @@ case "$ARCH" in
     *)     abort "! Unsupported architecture: $ARCH" ;;
 esac
 ui_print " Architecture : $ARCH"
-mv -f "$MODPATH/system/bin/$BIN_NAME" "$MODPATH/system/bin/LickT"
-rm -f "$MODPATH/system/bin/LickT-arm" "$MODPATH/system/bin/LickT-arm64"
+BIN_PATH="$MODPATH/system/bin/$BIN_NAME"
+BIN_SHA="$BIN_PATH.sha256"
+if [ -f "$BIN_SHA" ]; then
+    EXPECTED="$(awk '{print $1}' "$BIN_SHA")"
+    ACTUAL="$(sha256sum "$BIN_PATH" | awk '{print $1}')"
+    if [ -n "$EXPECTED" ] && [ "$ACTUAL" = "$EXPECTED" ]; then
+        ui_print " SHA256       : verified"
+    else
+        ui_print "! SHA256 mismatch for $BIN_NAME"
+        ui_print "! The module may be corrupted. Re-download and retry."
+        abort "! Checksum verification failed"
+    fi
+else
+    ui_print " SHA256       : not present, skipped"
+fi
+mv -f "$BIN_PATH" "$MODPATH/system/bin/LickT"
+rm -f "$MODPATH/system/bin/LickT-arm" "$MODPATH/system/bin/LickT-arm64" \
+      "$MODPATH/system/bin/LickT-arm.sha256" "$MODPATH/system/bin/LickT-arm64.sha256"
 set_perm "$MODPATH/system/bin/LickT" 0 0 0755
 ui_print " Installed    : /system/bin/LickT"
 sleep 0.3

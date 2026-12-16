@@ -84,7 +84,8 @@ jobs:
           [ -f banner.jpg ] && cp banner.jpg "$STAGE/webroot/assets/banner.jpg"
           cp "$BIN_DIR/target/aarch64-linux-android/release/LickT" "$STAGE/system/bin/LickT-arm64"
           cp "$BIN_DIR/target/armv7-linux-androideabi/release/LickT" "$STAGE/system/bin/LickT-arm"
-          chmod 0755 "$STAGE/system/bin/"*
+          chmod 0755 "$STAGE/system/bin/LickT-arm64" "$STAGE/system/bin/LickT-arm"
+          ( cd "$STAGE/system/bin" && sha256sum LickT-arm64 > LickT-arm64.sha256 && sha256sum LickT-arm > LickT-arm.sha256 )
           ( cd "$STAGE" && zip -qr9 "$GITHUB_WORKSPACE/LickingT.zip" . )
           ls -lh "$GITHUB_WORKSPACE/LickingT.zip"
 
