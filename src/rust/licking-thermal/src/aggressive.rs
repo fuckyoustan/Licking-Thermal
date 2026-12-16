@@ -33,8 +33,8 @@ pub fn run(caps: &Caps, policy: &str, zone: &str) {
     universal::mqsas("stop");
     if agghal == "1" {
         universal::hal_bind();
+        universal::init_thermal("stop");
     }
-    universal::init_thermal("stop");
     sleep(2);
 
     if zone == "0" {

@@ -23,9 +23,9 @@ fn main2(caps: &Caps, agghal: &str) {
     let _ = caps;
     if agghal == "1" {
         universal::hal_umount();
+        universal::init_thermal("start");
     }
     universal::mqsas("start");
-    universal::init_thermal("start");
 }
 
 fn main1(caps: &Caps, zone: &str) {
@@ -56,7 +56,6 @@ fn main1(caps: &Caps, zone: &str) {
 pub fn run(caps: &Caps) {
     log("balance", "INFO", "Executing Balance Mode");
 
-    let hal = conf("HAL").unwrap_or_else(|| "0".to_string());
     let mut zone = conf("ZONE").unwrap_or_default();
     let stored = read_trim(format!("{}/CurrentZoneState", MODPATH));
     if !stored.is_empty() {
@@ -64,10 +63,8 @@ pub fn run(caps: &Caps) {
     }
     let agghal = read_trim(format!("{}/CurrentAggHalState", MODPATH));
 
-    if hal == "1" {
-        main2(caps, &agghal);
-        sleep(2);
-    }
+    main2(caps, &agghal);
+    sleep(2);
 
     main1(caps, &zone);
 
