@@ -1,4 +1,3 @@
-use std::collections::BTreeSet;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -41,22 +40,77 @@ fn notify(title: &str, message: &str) {
     run("su", &["-lp", "2000", "-c", &command]);
 }
 
-fn recent_apps() -> String {
-    let output = run_out("dumpsys", &["activity", "recents"]);
-    let mut packages: BTreeSet<String> = BTreeSet::new();
-    for line in output.lines() {
-        if let Some(pos) = line.find("realActivity=") {
-            let tail = &line[pos + "realActivity=".len()..];
-            let package = tail.split('/').next().unwrap_or("").trim();
-            if !package.is_empty() {
-                packages.insert(package.to_string());
+fn extract_package(component: &str) -> String {
+    let component = component.trim();
+    match component.find('/') {
+        Some(slash) => component[..slash].trim().to_string(),
+        None => component.to_string(),
+    }
+}
+
+fn foreground_package() -> String {
+    let out = run_out("dumpsys", &["activity", "activities"]);
+    for line in out.lines() {
+        let trimmed = line.trim();
+        for marker in ["topResumedActivity=", "mResumedActivity:"] {
+            if let Some(pos) = trimmed.find(marker) {
+                let rest = &trimmed[pos + marker.len()..];
+                for token in rest.split_whitespace() {
+                    if token.contains('/') && !token.starts_with('{') {
+                        return extract_package(token);
+                    }
+                }
             }
         }
     }
-    packages.into_iter().collect::<Vec<String>>().join("\n")
+    let top = run_out("dumpsys", &["activity", "top"]);
+    for line in top.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("ACTIVITY ") {
+            if let Some(component) = rest.split_whitespace().next() {
+                let package = extract_package(component);
+                if !package.is_empty() {
+                    return package;
+                }
+            }
+        }
+    }
+    String::new()
 }
 
-fn find_app_config(apps: &str) -> Option<(String, String, String, String, String)> {
+fn recent_packages() -> Vec<String> {
+    let output = run_out("dumpsys", &["activity", "recents"]);
+    let mut packages: Vec<String> = Vec::new();
+    for line in output.lines() {
+        if let Some(pos) = line.find("realActivity=") {
+            let tail = &line[pos + "realActivity=".len()..];
+            if let Some(component) = tail.split_whitespace().next() {
+                let package = extract_package(component);
+                if !package.is_empty() && !packages.contains(&package) {
+                    packages.push(package);
+                }
+            }
+        }
+    }
+    packages
+}
+
+/// Ordered candidate list: foreground app first, then recents most-recent-first.
+fn active_packages() -> Vec<String> {
+    let mut packages: Vec<String> = Vec::new();
+    let foreground = foreground_package();
+    if !foreground.is_empty() {
+        packages.push(foreground);
+    }
+    for package in recent_packages() {
+        if !packages.contains(&package) {
+            packages.push(package);
+        }
+    }
+    packages
+}
+
+fn find_app_config(package: &str) -> Option<(String, String, String, String)> {
     let text = fs::read_to_string(APP_CONFIGS).ok()?;
     for line in text.lines() {
         let line = line.trim();
@@ -64,38 +118,30 @@ fn find_app_config(apps: &str) -> Option<(String, String, String, String, String
             continue;
         }
         let mut fields = line.split(':');
-        let package = fields.next().unwrap_or("");
-        if package.is_empty() || !apps.contains(package) {
+        let pkg = fields.next().unwrap_or("");
+        if pkg != package {
             continue;
         }
         let hal = fields.next().unwrap_or("").to_string();
         let policy = fields.next().unwrap_or("").to_string();
         let zone = fields.next().unwrap_or("").to_string();
         let agghal = fields.next().unwrap_or("").to_string();
-        return Some((package.to_string(), hal, policy, zone, agghal));
+        return Some((hal, policy, zone, agghal));
     }
     None
 }
 
-fn find_porn(apps: &str) -> Option<String> {
-    let text = fs::read_to_string(PORN_CATEGORIES).ok()?;
-    for line in text.lines() {
-        let package = line.trim();
-        if package.is_empty() {
-            continue;
-        }
-        if apps.contains(package) {
-            return Some(package.to_string());
-        }
-    }
-    None
+fn is_porn(package: &str) -> bool {
+    fs::read_to_string(PORN_CATEGORIES)
+        .map(|text| text.lines().any(|line| line.trim() == package))
+        .unwrap_or(false)
 }
 
 fn strip_bracket_prefix(value: &str) -> &str {
     if !value.starts_with('[') {
         return value;
     }
-    match value.rfind(']') {
+    match value.find(']') {
         Some(index) => value[index + 1..].trim_start_matches([' ', '\t']),
         None => value,
     }
@@ -104,9 +150,9 @@ fn strip_bracket_prefix(value: &str) -> &str {
 fn update_description() {
     let state = read_trim(STATE_FILE);
     let target = match state.as_str() {
-        "Horny" => "description=[ ✨ Running ] ",
-        "NotHorny" => "description=[ 😴 Balance Mode ] ",
-        _ => "description=[ ❌ Not Working ] ",
+        "Horny" => "[ ✨ Running ] ",
+        "NotHorny" => "[ 😴 Balance Mode ] ",
+        _ => "[ ❌ Not Working ] ",
     };
 
     let text = match fs::read_to_string(MODULE_PROP) {
@@ -121,10 +167,8 @@ fn update_description() {
         let Some(rest) = line.strip_prefix("description=") else {
             continue;
         };
-        if rest.contains(target) {
-            continue;
-        }
-        let new_line = format!("description={}{}", target, strip_bracket_prefix(rest));
+        let cleaned = strip_bracket_prefix(rest);
+        let new_line = format!("description={}{}", target, cleaned);
         if *line != new_line {
             *line = new_line;
             changed = true;
@@ -311,27 +355,36 @@ pub fn run_daemon() {
         let mut active_package = String::new();
 
         if mode == "auto" {
-            let apps = recent_apps();
-            if let Some((package, app_hal, app_policy, app_zone, app_agghal)) =
-                find_app_config(&apps)
-            {
-                target_horny = true;
-                active_package = package;
-                if !app_hal.is_empty() {
-                    use_hal = app_hal;
+            let apps = active_packages();
+            for package in &apps {
+                if let Some((app_hal, app_policy, app_zone, app_agghal)) =
+                    find_app_config(package)
+                {
+                    target_horny = true;
+                    active_package = package.clone();
+                    if !app_hal.is_empty() {
+                        use_hal = app_hal;
+                    }
+                    if !app_policy.is_empty() {
+                        use_policy = app_policy;
+                    }
+                    if !app_zone.is_empty() {
+                        use_zone = app_zone;
+                    }
+                    if !app_agghal.is_empty() {
+                        use_agghal = app_agghal;
+                    }
+                    break;
                 }
-                if !app_policy.is_empty() {
-                    use_policy = app_policy;
+            }
+            if !target_horny {
+                for package in &apps {
+                    if is_porn(package) {
+                        target_horny = true;
+                        active_package = package.clone();
+                        break;
+                    }
                 }
-                if !app_zone.is_empty() {
-                    use_zone = app_zone;
-                }
-                if !app_agghal.is_empty() {
-                    use_agghal = app_agghal;
-                }
-            } else if let Some(package) = find_porn(&apps) {
-                target_horny = true;
-                active_package = package;
             }
         } else if mode == "static" {
             target_horny = true;
