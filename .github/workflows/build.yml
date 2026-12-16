@@ -82,8 +82,8 @@ jobs:
           cp -a src/webroot/. "$STAGE/webroot/"
           cp src/PornArchive/PornCategories.txt "$STAGE/PornArchive/"
           [ -f banner.jpg ] && cp banner.jpg "$STAGE/webroot/assets/banner.jpg"
-          cp "$BIN_DIR/target/aarch64-linux-android/release/licking-thermal" "$STAGE/system/bin/licking-thermal-arm64"
-          cp "$BIN_DIR/target/armv7-linux-androideabi/release/licking-thermal" "$STAGE/system/bin/licking-thermal-arm"
+          cp "$BIN_DIR/target/aarch64-linux-android/release/LickT" "$STAGE/system/bin/LickT-arm64"
+          cp "$BIN_DIR/target/armv7-linux-androideabi/release/LickT" "$STAGE/system/bin/LickT-arm"
           chmod 0755 "$STAGE/system/bin/"*
           ( cd "$STAGE" && zip -qr9 "$GITHUB_WORKSPACE/LickingT.zip" . )
           ls -lh "$GITHUB_WORKSPACE/LickingT.zip"

@@ -77,15 +77,15 @@ ui_print "======================================"
 ui_print "              BINARY SETUP             "
 ui_print "======================================"
 case "$ARCH" in
-    arm64) BIN_NAME="licking-thermal-arm64" ;;
-    arm)   BIN_NAME="licking-thermal-arm" ;;
+    arm64) BIN_NAME="LickT-arm64" ;;
+    arm)   BIN_NAME="LickT-arm" ;;
     *)     abort "! Unsupported architecture: $ARCH" ;;
 esac
 ui_print " Architecture : $ARCH"
-mv -f "$MODPATH/system/bin/$BIN_NAME" "$MODPATH/system/bin/licking-thermal"
-rm -f "$MODPATH/system/bin/licking-thermal-arm" "$MODPATH/system/bin/licking-thermal-arm64"
-set_perm "$MODPATH/system/bin/licking-thermal" 0 0 0755
-ui_print " Installed    : /system/bin/licking-thermal"
+mv -f "$MODPATH/system/bin/$BIN_NAME" "$MODPATH/system/bin/LickT"
+rm -f "$MODPATH/system/bin/LickT-arm" "$MODPATH/system/bin/LickT-arm64"
+set_perm "$MODPATH/system/bin/LickT" 0 0 0755
+ui_print " Installed    : /system/bin/LickT"
 sleep 0.3
 ui_print ""
 ui_print "======================================"

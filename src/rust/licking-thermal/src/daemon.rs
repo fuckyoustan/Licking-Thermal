@@ -296,7 +296,7 @@ pub fn run_daemon() {
         let mut use_hal = hal.clone();
         let mut use_policy = global_policy.clone();
         let mut use_zone = if global_zone.is_empty() {
-            "0".to_string()
+            "1".to_string()
         } else {
             global_zone
         };

@@ -6,7 +6,7 @@ description = "Licking Thermal - unified thermal control daemon"
 license = "GPL-3.0"
 
 [[bin]]
-name = "licking-thermal"
+name = "LickT"
 path = "src/main.rs"
 
 [dependencies]

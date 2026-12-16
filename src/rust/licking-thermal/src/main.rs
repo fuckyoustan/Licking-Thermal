@@ -39,7 +39,7 @@ fn main() {
             );
         }
         other => {
-            eprintln!("licking-thermal: unknown mode '{}'", other);
+            eprintln!("LickT: unknown mode '{}'", other);
             std::process::exit(2);
         }
     }
