@@ -11,6 +11,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.NavigationBar
 import top.yukonga.miuix.kmp.basic.NavigationBarDisplayMode
@@ -21,6 +23,7 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.AppSettings
 import top.yukonga.miuix.kmp.icon.symbol.HomeScreen
 import top.yukonga.miuix.kmp.icon.symbol.Settings
+import top.yukonga.miuix.kmp.glass.glassDialogSurface
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -33,6 +36,7 @@ private const val PAGE_SETTINGS = 2
 fun App() {
     val scope = rememberCoroutineScope()
     val state = remember { AppState(scope) }
+    val backdrop = rememberLayerBackdrop()
     LaunchedEffect(Unit) {
         state.loadHome()
         state.loadGlobals()
@@ -73,13 +77,15 @@ fun App() {
             },
         ) { innerPadding ->
             Box(Modifier.fillMaxSize().padding(innerPadding)) {
-                when (page) {
-                    PAGE_HOME -> HomeScreen(state, scrollBehavior)
-                    PAGE_APPS -> AppsScreen(state, scrollBehavior)
-                    else -> SettingsScreen(state, scrollBehavior)
+                Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
+                    when (page) {
+                        PAGE_HOME -> HomeScreen(state, scrollBehavior)
+                        PAGE_APPS -> AppsScreen(state, scrollBehavior)
+                        else -> SettingsScreen(state, scrollBehavior)
+                    }
                 }
-                InfoDialog(state)
-                state.editingEntry()?.let { AppSettingsDialog(state, it) }
+                InfoDialog(state, backdrop)
+                state.editingEntry()?.let { AppSettingsDialog(state, it, backdrop) }
             }
         }
     }
@@ -97,7 +103,7 @@ private val INFO_KEYS = mapOf(
 )
 
 @Composable
-private fun InfoDialog(state: AppState) {
+private fun InfoDialog(state: AppState, backdrop: top.yukonga.miuix.kmp.blur.Backdrop) {
     val key = state.infoKey ?: return
     val entry = INFO_KEYS[key] ?: return
     OverlayDialog(
@@ -105,6 +111,7 @@ private fun InfoDialog(state: AppState) {
         title = state.t(entry.titleKey),
         summary = state.t(entry.textKey),
         onDismissRequest = { state.infoKey = null },
+        surface = if (state.blur) glassDialogSurface(backdrop = backdrop) else null,
         content = {
             androidx.compose.foundation.layout.Row {
                 top.yukonga.miuix.kmp.basic.TextButton(

@@ -296,6 +296,19 @@ internal fun storeRemove(key: String) = lickStoreRemoveJs(key)
 internal fun hostAvailable(): Boolean = lickHostAvailableJs()
 internal fun toast(msg: String) = lickToastJs(msg)
 internal fun fullScreen(on: Boolean): Boolean = lickFullScreenJs(on)
+
+@OptIn(ExperimentalWasmJsInterop::class)
+@JsFun(
+    """
+    function lickFullscreenSupported() {
+        try { return !!(window.ksu && typeof window.ksu.fullScreen === 'function'); }
+        catch (e) { return false; }
+    }
+    """,
+)
+private external fun lickFullscreenSupportedJs(): Boolean
+
+internal fun fullscreenSupported(): Boolean = lickFullscreenSupportedJs()
 internal fun edgeToEdge() = lickEdgeToEdgeJs()
 internal fun bannerDirHint(): String = lickBannerDirHintJs()
 internal fun hideLoading() = lickHideLoadingJs()

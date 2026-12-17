@@ -63,7 +63,8 @@ class AppState(val scope: CoroutineScope) {
 
     fun applyFullscreen(enabled: Boolean) {
         if (!hostReady) return reportWriteFailure()
-        if (runCatching { fullScreen(enabled) }.getOrDefault(false)) {
+        val unavailableDisable = !enabled && !fullscreenSupported()
+        if (unavailableDisable || runCatching { fullScreen(enabled) }.getOrDefault(false)) {
             fullscreen = enabled
             storeSet("licking_fullscreen", if (enabled) "1" else "0")
         } else {

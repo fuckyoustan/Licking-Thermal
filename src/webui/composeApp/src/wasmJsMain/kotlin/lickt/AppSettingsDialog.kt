@@ -2,13 +2,15 @@
 
 import androidx.compose.runtime.Composable
 import androidx.compose.foundation.layout.Column
+import top.yukonga.miuix.kmp.blur.Backdrop
+import top.yukonga.miuix.kmp.glass.glassDialogSurface
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 
 @Composable
-fun AppSettingsDialog(state: AppState, entry: AppEntry) {
+fun AppSettingsDialog(state: AppState, entry: AppEntry, backdrop: Backdrop) {
     val conf = entry.conf
     val zoneLabels = listOf(state.t("zoneKill"), state.t("zoneSpoof"))
     val zoneIndex = if (conf.zone == "0") 1 else 0
@@ -18,6 +20,7 @@ fun AppSettingsDialog(state: AppState, entry: AppEntry) {
         title = entry.label,
         summary = entry.packageName,
         onDismissRequest = { state.editingPkg = null },
+        surface = if (state.blur) glassDialogSurface(backdrop = backdrop) else null,
         content = {
             Column {
                 SwitchPreference(

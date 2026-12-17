@@ -212,10 +212,47 @@ suspend fun saveAppConfigs(apps: List<AppEntry>): Boolean {
     val customLines = apps
         .filter { it.active && it.conf.isCustomized }
         .map { "${it.packageName}:${if (it.conf.agg) "1" else "0"}:${it.conf.policy}:${it.conf.zone.ifEmpty { "1" }}:${if (it.conf.aggHal) "1" else "0"}" }
-    val res1 = exec("printf %s ${shellQuote(customLines.joinToString("\n"))} > $APP_CONFIGS_PATH")
-    val res2 = exec("printf %s ${shellQuote(activePackages.joinToString("\n"))} > $PORN_ARCHIVE_PATH")
-    if (!res1.ok || !res2.ok) return false
-    return true
+    // Keep both old files until both replacements succeed. Keep recovery files if rollback fails.
+    val script = """
+        txn=${'$'}(mktemp -d $MODULE_DIR/.webui-config.XXXXXX) || exit 1
+        changed=0; committed=0; had_config=0; had_active=0
+        cleanup() {
+            result=${'$'}?
+            trap - EXIT
+            if [ "${'$'}changed" = 1 ] && [ "${'$'}committed" != 1 ]; then
+                restored=1
+                if [ "${'$'}had_config" = 1 ]; then
+                    mv -f "${'$'}txn/config.old" $APP_CONFIGS_PATH || restored=0
+                else rm -f $APP_CONFIGS_PATH || restored=0; fi
+                if [ "${'$'}had_active" = 1 ]; then
+                    mv -f "${'$'}txn/active.old" $PORN_ARCHIVE_PATH || restored=0
+                else rm -f $PORN_ARCHIVE_PATH || restored=0; fi
+                if [ "${'$'}restored" != 1 ]; then
+                    echo "Recovery files retained at ${'$'}txn" >&2
+                    exit 1
+                fi
+            fi
+            rm -rf "${'$'}txn"
+            exit "${'$'}result"
+        }
+        trap cleanup EXIT
+        trap 'exit 1' HUP INT TERM
+        if [ -e $APP_CONFIGS_PATH ]; then
+            cp -p $APP_CONFIGS_PATH "${'$'}txn/config.old" || exit 1
+            had_config=1
+        fi
+        if [ -e $PORN_ARCHIVE_PATH ]; then
+            cp -p $PORN_ARCHIVE_PATH "${'$'}txn/active.old" || exit 1
+            had_active=1
+        fi
+        printf %s ${shellQuote(customLines.joinToString("\n"))} > "${'$'}txn/config.new" || exit 1
+        printf %s ${shellQuote(activePackages.joinToString("\n"))} > "${'$'}txn/active.new" || exit 1
+        changed=1
+        mv -f "${'$'}txn/config.new" $APP_CONFIGS_PATH || exit 1
+        mv -f "${'$'}txn/active.new" $PORN_ARCHIVE_PATH || exit 1
+        committed=1
+    """.trimIndent()
+    return exec(script).ok
 }
 
 /** Icon base64 for a package; '' if unavailable. */
@@ -371,7 +408,10 @@ suspend fun writeBannerFile(dataUrl: String, ext: String): Boolean {
     if (commaIdx < 0) return false
     val b64 = dataUrl.substring(commaIdx + 1)
     val dir = detectBannerDir()
-    val targets = listOf("$dir/banner_custom.$ext", "/data/adb/licking_banner.$ext")
+    val target = "$dir/banner_custom.$ext"
+    val staged = "$dir/.banner_custom.pending"
+    val expected = decodeBase64(b64)?.size ?: return false
+    if (expected == 0) return false
 
     val tmpB64 = "/data/adb/.lick_banner.b64"
     exec("rm -f $tmpB64 || true")
@@ -388,19 +428,22 @@ suspend fun writeBannerFile(dataUrl: String, ext: String): Boolean {
         chunk++
         i += 90000
     }
-    var ok = true
-    for (t in targets) {
-        val r = exec("base64 -d $tmpB64 > ${shellQuote(t)} 2>/dev/null")
-        if (!r.ok) ok = false
-    }
-    exec("rm -f $tmpB64")
-    if (!ok) return false
-    // verify size
-    val expected = decodeBase64(b64)?.size ?: -1
-    if (expected >= 0) {
-        val wcOut = exec("wc -c < ${shellQuote(targets[0])} 2>/dev/null || echo 0").stdout.trim().toLongOrNull() ?: -1L
-        if (wcOut != expected.toLong()) return false
-    }
+    val result = exec(
+        "trap 'rm -f $tmpB64 ${shellQuote(staged)}' EXIT; " +
+            "base64 -d $tmpB64 > ${shellQuote(staged)} 2>/dev/null && " +
+            "[ \"\$(wc -c < ${shellQuote(staged)})\" -eq $expected ] && " +
+            "mv -f ${shellQuote(staged)} ${shellQuote(target)}",
+    )
+    if (!result.ok) return false
+    // The served file is committed. The upgrade backup must not turn success into failure.
+    exec(
+        "for f in ${shellQuote(dir)}/banner_custom.*; do " +
+            "[ \"\$f\" = ${shellQuote(target)} ] || rm -f \"\$f\"; done; " +
+            "cp ${shellQuote(target)} /data/adb/.licking_banner.pending && " +
+            "mv -f /data/adb/.licking_banner.pending /data/adb/licking_banner.$ext && " +
+            "{ for f in /data/adb/licking_banner.*; do " +
+            "[ \"\$f\" = /data/adb/licking_banner.$ext ] || rm -f \"\$f\"; done; }; true",
+    )
     storeSet("licking_banner_data", dataUrl)
     storeSet("licking_banner_custom", "1")
     return true
