@@ -766,3 +766,7 @@ fun AppSettingsDialog(state: AppState, entry: AppEntry) {
                         enabled = enabled,
                     )
                 }
+            }
+        },
+    )
+}
