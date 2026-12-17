@@ -76,9 +76,7 @@ pub fn sweety_fox1() {
     if files.is_empty() {
         log("WARNING", "sweety_fox1: no files found under virtual/thermal");
     }
-    for file in files {
-        set_mode(&file, 0o000);
-    }
+    chmod_bulk(&files, 0o000);
     log("SUCCESS", "sweety_fox1: done");
 }
 
@@ -162,9 +160,7 @@ pub fn hitomi_tanaka1() {
     if files.is_empty() {
         log("WARNING", "hitomi_tanaka1: no files found under virtual/thermal");
     }
-    for file in files {
-        set_mode(&file, 0o644);
-    }
+    chmod_bulk(&files, 0o644);
     log("SUCCESS", "hitomi_tanaka1: done");
 }
 
@@ -492,12 +488,39 @@ pub fn block_queue() {
         "INFO",
         &format!("block_queue: tuning queue for {} block device(s)", devices.len()),
     );
+    let mut applied = 0usize;
+    let mut missing = 0usize;
+    let mut failed = 0usize;
     for device in devices {
         let queue = device.join("queue");
-        put(queue.join("iostats"), "0");
-        put(queue.join("rotational"), "0");
-        put(queue.join("add_random"), "0");
-        put(queue.join("iosched").join("slice_idle"), "0");
+        let nodes = [
+            queue.join("iostats"),
+            queue.join("rotational"),
+            queue.join("add_random"),
+            queue.join("iosched").join("slice_idle"),
+        ];
+        for node in nodes {
+            match put_bulk(&node, "0") {
+                Ok(_) => applied += 1,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => missing += 1,
+                Err(e) => {
+                    failed += 1;
+                    if failed <= 5 {
+                        log(
+                            "ERROR",
+                            &format!("write {} = '0' failed: {}", node.display(), e),
+                        );
+                    }
+                }
+            }
+        }
     }
+    log(
+        "INFO",
+        &format!(
+            "block_queue: {} write(s) applied, {} missing node(s), {} failed",
+            applied, missing, failed
+        ),
+    );
     log("SUCCESS", "block_queue: done");
 }

@@ -526,8 +526,6 @@ pub fn run_daemon() {
                 log("SUCCESS", &format!("Amature mode applied for {}", active_package));
             }
             thermal_disabled = true;
-            log("INFO", "sleep 3");
-            sleep(3);
         }
 
         if !target_horny && thermal_disabled {
@@ -540,12 +538,10 @@ pub fn run_daemon() {
             log("SUCCESS", "Normal mode applied");
             thermal_disabled = false;
             let _ = fs::remove_file(HAL_STATE);
-            log("INFO", "sleep 3");
-            sleep(3);
         }
 
         update_description();
-        log("INFO", "sleep 7");
-        sleep(7);
+        log("INFO", "sleep 5");
+        sleep(5);
     }
 }

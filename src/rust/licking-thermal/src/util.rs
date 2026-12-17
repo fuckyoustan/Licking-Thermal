@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const MODPATH: &str = "/data/adb/modules/LickingT";
 pub const LOG_FILE: &str = "/data/adb/modules/LickingT/LickT.log";
@@ -44,8 +44,24 @@ pub fn log(level: &str, msg: &str) {
     }
 }
 
+static TS_CACHE: OnceLock<Mutex<(u64, String)>> = OnceLock::new();
+
+fn ts_cell() -> &'static Mutex<(u64, String)> {
+    TS_CACHE.get_or_init(|| Mutex::new((0, String::new())))
+}
+
+/// Cached per second: `date` is forked at most once per second, not per log line.
 fn timestamp() -> String {
-    match Command::new("date").arg("+%m-%d %H:%M:%S").output() {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if let Ok(guard) = ts_cell().lock() {
+        if guard.0 == now && !guard.1.is_empty() {
+            return guard.1.clone();
+        }
+    }
+    let s = match Command::new("date").arg("+%m-%d %H:%M:%S").output() {
         Ok(o) if o.status.success() => {
             let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
             if s.is_empty() {
@@ -55,7 +71,11 @@ fn timestamp() -> String {
             }
         }
         _ => "00-00 00:00:00".to_string(),
+    };
+    if let Ok(mut guard) = ts_cell().lock() {
+        *guard = (now, s.clone());
     }
+    s
 }
 
 pub fn sleep(secs: u64) {
@@ -112,14 +132,66 @@ pub fn set_mode<P: AsRef<Path>>(p: P, mode: u32) {
     }
 }
 
+/// chmod many files at once without one log line per file (bulk operations).
+pub fn chmod_bulk(files: &[PathBuf], mode: u32) {
+    let mut ok = 0usize;
+    let mut failed = 0usize;
+    let mut last_error = String::new();
+    for file in files {
+        match fs::set_permissions(file, fs::Permissions::from_mode(mode)) {
+            Ok(_) => ok += 1,
+            Err(e) => {
+                failed += 1;
+                last_error = e.to_string();
+                if failed <= 5 {
+                    log(
+                        "ERROR",
+                        &format!("chmod {:o} {} failed: {}", mode, file.display(), e),
+                    );
+                }
+            }
+        }
+    }
+    if failed > 5 {
+        log(
+            "ERROR",
+            &format!(
+                "chmod {:o}: {} more failure(s), last error: {}",
+                mode,
+                failed - 5,
+                last_error
+            ),
+        );
+    }
+    log(
+        "INFO",
+        &format!(
+            "chmod {:o}: {} file(s) processed ({} ok, {} failed)",
+            mode,
+            files.len(),
+            ok,
+            failed
+        ),
+    );
+}
+
+/// Write a sysfs node without logging every success (bulk operations).
+pub fn put_bulk(p: &Path, val: &str) -> std::io::Result<()> {
+    if !p.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "file not found",
+        ));
+    }
+    fs::write(p, val)
+}
+
 pub fn add_write_bit<P: AsRef<Path>>(p: P) {
     if let Ok(md) = fs::metadata(p.as_ref()) {
         let mode = md.permissions().mode() | 0o200;
         set_mode(p, mode);
     }
 }
-
-/// printf '%s' "$val" > "$p"  (no trailing newline, only if regular file exists)
 pub fn put<P: AsRef<Path>>(p: P, val: &str) {
     let path = p.as_ref();
     if !path.is_file() {

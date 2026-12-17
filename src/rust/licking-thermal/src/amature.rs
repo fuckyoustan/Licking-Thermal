@@ -34,20 +34,18 @@ pub fn run(caps: &Caps, policy: &str, zone: &str) {
     ops::kgsl(mode, caps, true);
     ops::ppm(mode, caps, true);
     ops::power_supply(mode, caps, true);
-    log("INFO", "sleep 2");
-    sleep(2);
+    log("INFO", "sleep 1");
+    sleep(1);
     ops::mtk_thermal_zones(mode, caps, "120", ops::TZ_COOLER_NONE);
     ops::msm_thermal(mode, caps, true);
     ops::mali(mode, caps, true);
     universal::mqsas("stop");
-    log("INFO", "sleep 2");
-    sleep(2);
+    log("INFO", "sleep 1");
+    sleep(1);
 
     if zone == "0" {
         log("INFO", "zone=0: LolaTaylor + SweetyFox2 (spoof temp to 30C)");
         universal::lola_taylor();
-        log("INFO", "sleep 1");
-        sleep(1);
         universal::sweety_fox2();
     } else {
         log("INFO", "zone=1: SweetyFox1 (kill virtual thermal)");

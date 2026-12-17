@@ -53,8 +53,8 @@ fn main1(caps: &Caps, zone: &str) {
     ops::power_supply(mode, caps, false);
     ops::gpufreq_power_limited(mode, caps, false);
     ops::cpufreq(mode, caps, ["1", "0", "0", "1"]);
-    log("INFO", "sleep 2");
-    sleep(2);
+    log("INFO", "sleep 1");
+    sleep(1);
     ops::kgsl(mode, caps, false);
     ops::mtk_thermal_zones(mode, caps, "117", ops::TZ_COOLER_CPU_HEAVY);
     ops::msm_thermal(mode, caps, false);
@@ -79,8 +79,8 @@ pub fn run(caps: &Caps) {
     log("INFO", &format!("CurrentAggHalState='{}'", agghal));
 
     main2(caps, &agghal);
-    log("INFO", "sleep 2");
-    sleep(2);
+    log("INFO", "sleep 1");
+    sleep(1);
 
     main1(caps, &zone);
 
