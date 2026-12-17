@@ -1,10 +1,11 @@
-package lickt
+﻿package lickt
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import top.yukonga.miuix.kmp.basic.Icon
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -80,7 +81,7 @@ import top.yukonga.miuix.kmp.theme.ThemeController
 fun langNames(): List<Pair<String, String>> = listOf(
     "en" to "English",
     "id" to "Bahasa Indonesia",
-    "ja" to "日本語",
+    "ja" to "æ—¥æœ¬èªž",
     "jv" to "Basa Jawa",
 )
 
@@ -199,10 +200,16 @@ class AppState(val scope: kotlinx.coroutines.CoroutineScope) {
         if (appsLoading || appsLoaded) return
         appsLoading = true
         scope.launch(Dispatchers.Default) {
-            val loaded = loadApps()
+            val loaded = lickt.loadAppsCompat()
             apps = loaded
             appsLoading = false
             appsLoaded = true
+        }
+    }
+
+    fun refreshBanner() {
+        scope.launch(Dispatchers.Default) {
+            bannerBytes = loadBannerBytes()
         }
     }
 
@@ -670,7 +677,7 @@ fun AppSettingsDialog(state: AppState, entry: AppEntry) {
     val conf = entry.conf
     val zoneLabels = listOf(
         "1" to "Kill Thermal Zone",
-        "0" to "Spoof to 30°C",
+        "0" to "Spoof to 30Â°C",
     )
     val zoneLabelList = listOf(state.t("thermZone") + ": " + zoneLabels[0].second, zoneLabels[1].second)
     val zoneIndex = if (conf.zone == "0") 1 else 0

@@ -145,7 +145,7 @@ private fun parsePkgInfo(jsonText: String): Map<String, String> {
     return out
 }
 
-suspend fun loadApps(): List<AppEntry> {
+suspend fun loadAppsCompat(): List<AppEntry> {
     val pornContent = readFile(PORN_ARCHIVE_PATH)
     val activeSet = pornContent.split('\n').map { it.trim() }.filter { it.isNotEmpty() }.toMutableSet()
 
@@ -248,7 +248,7 @@ suspend fun applyPanicState(disable: Boolean, onSuccess: () -> Unit, onFail: () 
     val panicScript = buildString {
         append("( write_val() { [ -f \"$1\" ] && { chmod +w \"$1\" 2>/dev/null; echo \"$2\" > \"$1\" 2>/dev/null; } }; ")
         append("IONICE=\"\"; command -v ionice >/dev/null 2>&1 && IONICE=\"ionice -c3\"; ")
-        append("nice -n 19 \$IONICE find /proc/sys/ /sys/ \\( -name '*panic*' -o -name 'exception-trace' -o -name 'sched_schedstats' -o -name 'tracing_on' -o -name 'log_ecn_error' -o -name 'snapshot_crashdumper' -o -name 'use_spi_crc' \\) 2>/dev/null | while read -r path; do write_val \"$path\" \"")
+        append("nice -n 19 \$IONICE find /proc/sys/ /sys/ \\( -name '*panic*' -o -name 'exception-trace' -o -name 'sched_schedstats' -o -name 'tracing_on' -o -name 'log_ecn_error' -o -name 'snapshot_crashdumper' -o -name 'use_spi_crc' \\) 2>/dev/null | while read -r p; do write_val \$p \"")
         append(if (disable) "0" else "1")
         append("\"; done; write_val \"/proc/sys/kernel/printk\" \"")
         append(if (disable) "0 0 0 0" else "1 1 1 1")
@@ -335,7 +335,7 @@ suspend fun detectBannerDir(): String {
     val script = buildString {
         append("for d in ")
         append(order.joinToString(" ") { shellQuote(it) })
-        append("; do if [ -f \"$d/index.html\" ]; then echo \"$d\"; break; fi; done")
+        append("; do if [ -f \$d/index.html ]; then echo \$d; break; fi; done")
     }
     val out = exec(script).stdout.trim()
     return out.ifEmpty { "$MODULE_DIR/webroot" }
@@ -348,12 +348,12 @@ suspend fun loadBannerBytes(): ByteArray? {
     var custom = exec("ls ${shellQuote(dir)}/banner_custom.* 2>/dev/null | head -n1 || true").stdout.trim()
     if (custom.isEmpty()) {
         // restore from /data/adb/licking_banner.*
-        exec("b=$(ls /data/adb/licking_banner.* 2>/dev/null | head -n1); if [ -n \"$b\" ]; then cp \"$b\" \"${shellQuote(dir)}/banner_custom.\${b##*.}\"; fi || true")
+        exec("b=\$(ls /data/adb/licking_banner.* 2>/dev/null | head -n1); if [ -n \"\$b\" ]; then cp \"\$b\" \"${shellQuote(dir)}/banner_custom.\${b##*.}\"; fi || true")
         custom = exec("ls ${shellQuote(dir)}/banner_custom.* 2>/dev/null | head -n1 || true").stdout.trim()
     }
     if (custom.isNotEmpty()) {
         val base = custom.substringAfterLast('/')
-        val bytes = fetchBytes("$base?t=${(kotlin.js.Date().getTime() / 1000).toLong()}")
+        val bytes = fetchBytes("$base?t=${System.currentTimeMillis() / 1000}")
         if (bytes != null) return bytes
     }    // localStorage dataURL fallback
     val dataUrl = storeGet("licking_banner_data")
@@ -457,7 +457,7 @@ private fun parseCssColor(v: String): String? {
         val r = m.groupValues[1].toInt().coerceIn(0, 255)
         val g = m.groupValues[2].toInt().coerceIn(0, 255)
         val b = m.groupValues[3].toInt().coerceIn(0, 255)
-        return String.format("#%02X%02X%02X", r, g, b)
+        return "#" + r.toString(16).padStart(2, '0').uppercase() + g.toString(16).padStart(2, '0').uppercase() + b.toString(16).padStart(2, '0').uppercase()
     }
     return null
 }
