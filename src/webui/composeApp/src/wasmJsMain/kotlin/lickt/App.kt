@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -571,7 +572,7 @@ fun AppsScreen(state: AppState, scrollBehavior: ScrollBehavior) {
                 modifier = Modifier.fillMaxWidth(),
                 label = state.t("searchPlaceholder"),
                 useLabelAsPlaceholder = true,
-                singleLine = true,
+                lineLimits = TextFieldLineLimits.SingleLine,
                 leadingIcon = {
                     Icon(
                         imageVector = MiuixIcons.Symbol.Search.toImageVector(),

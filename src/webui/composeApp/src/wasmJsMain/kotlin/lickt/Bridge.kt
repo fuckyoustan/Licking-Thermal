@@ -353,7 +353,7 @@ suspend fun loadBannerBytes(): ByteArray? {
     }
     if (custom.isNotEmpty()) {
         val base = custom.substringAfterLast('/')
-        val bytes = fetchBytes("$base?t=${System.currentTimeMillis() / 1000}")
+        val bytes = fetchBytes(base)
         if (bytes != null) return bytes
     }    // localStorage dataURL fallback
     val dataUrl = storeGet("licking_banner_data")
