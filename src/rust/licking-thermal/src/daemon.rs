@@ -51,7 +51,14 @@ fn notify(title: &str, msg: &str) {
 }
 
 fn extract_package(raw: &str) -> String {
-    raw.trim().split('/').next().unwrap_or("").to_string()
+    raw.trim()
+        .trim_start_matches(['{', ' '])
+        .split('/')
+        .next()
+        .unwrap_or("")
+        .trim_end_matches(['}', ' '])
+        .trim()
+        .to_string()
 }
 
 fn foreground_package() -> String {
@@ -384,6 +391,7 @@ pub fn run_daemon() {
     let mut thermal_disabled = false;
     let mut current_package = String::new();
 
+    set_tag("service");
     loop {
         log(
             "INFO",
@@ -508,10 +516,12 @@ pub fn run_daemon() {
             write_file(AGGHAL_STATE, format!("{}\n", use_agghal));
             if use_hal == "1" {
                 aggressive::run(&caps, &use_policy, &use_zone);
+                set_tag("service");
                 notify("Thermal", &format!("🚀 Aggressive mode Apply for {}", active_package));
                 log("SUCCESS", &format!("Aggressive mode applied for {}", active_package));
             } else {
                 amature::run(&caps, &use_policy, &use_zone);
+                set_tag("service");
                 notify("Thermal", &format!("🤡 Amature mode Apply for {}", active_package));
                 log("SUCCESS", &format!("Amature mode applied for {}", active_package));
             }
@@ -525,6 +535,7 @@ pub fn run_daemon() {
             write_file(STATE_FILE, "NotHorny");
             current_package.clear();
             balance::run(&caps);
+            set_tag("service");
             notify("Thermal", "😴 Normal mode Apply");
             log("SUCCESS", "Normal mode applied");
             thermal_disabled = false;
