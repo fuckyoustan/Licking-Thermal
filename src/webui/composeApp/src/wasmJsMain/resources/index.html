@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>Licking Thermal</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="/internal/insets.css">
+  <link rel="stylesheet" href="/internal/colors.css">
+</head>
+<body>
+  <div id="loading">
+    <div class="loading-title">Licking Thermal</div>
+    <div class="loading-bar"><div class="loading-fill"></div></div>
+  </div>
+  <div id="composeApp"></div>
+  <div id="lick-toast"></div>
+  <script>
+    window.__lickFinish = function () {
+      var r = document.getElementById('loading');
+      if (r && !r.classList.contains('hidden')) {
+        r.classList.add('hidden');
+        setTimeout(function () { if (r.parentNode) r.parentNode.removeChild(r); }, 300);
+      }
+    };
+    setTimeout(function () { if (window.__lickFinish) window.__lickFinish(); }, 12000);
+    window.__lickToast = function (msg) {
+      var el = document.getElementById('lick-toast');
+      if (!el) return;
+      el.textContent = String(msg);
+      el.classList.add('show');
+      clearTimeout(window.__lickToastTimer);
+      window.__lickToastTimer = setTimeout(function () { el.classList.remove('show'); }, 2500);
+    };
+  </script>
+  <script defer src="composeApp.js" type="application/javascript"></script>
+</body>
+</html>

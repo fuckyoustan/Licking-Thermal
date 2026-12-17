@@ -1,0 +1,104 @@
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #F7F7F7;
+}
+
+@media (prefers-color-scheme: dark) {
+  html, body {
+    background: #121212;
+  }
+}
+
+#composeApp {
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  overflow: hidden;
+}
+
+#loading {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  z-index: 1000;
+  background: #F7F7F7;
+  transition: opacity 0.3s ease;
+}
+
+@media (prefers-color-scheme: dark) {
+  #loading {
+    background: #121212;
+  }
+}
+
+#loading.hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.loading-title {
+  font-size: 18px;
+  font-weight: 600;
+  color: #1A1A1A;
+  font-family: -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  .loading-title {
+    color: #EDEDED;
+  }
+}
+
+.loading-bar {
+  width: 140px;
+  height: 4px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: rgba(39, 122, 247, 0.16);
+}
+
+.loading-fill {
+  width: 40%;
+  height: 100%;
+  border-radius: 2px;
+  background: #277AF7;
+  animation: lick-slide 1.2s ease-in-out infinite;
+}
+
+@keyframes lick-slide {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(350%); }
+}
+
+#lick-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 48px;
+  transform: translateX(-50%) translateY(20px);
+  max-width: 80vw;
+  padding: 10px 18px;
+  border-radius: 20px;
+  background: rgba(30, 30, 30, 0.92);
+  color: #FFFFFF;
+  font-size: 14px;
+  font-family: -apple-system, 'Segoe UI', Roboto, sans-serif;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s ease, transform 0.25s ease;
+  z-index: 1100;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+#lick-toast.show {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
