@@ -207,16 +207,15 @@ suspend fun loadAppsCompat(): List<AppEntry> {
     return entries
 }
 
-suspend fun saveAppConfigs(apps: List<AppEntry>) {
+suspend fun saveAppConfigs(apps: List<AppEntry>): Boolean {
     val activePackages = apps.filter { it.active }.map { it.packageName }
     val customLines = apps
         .filter { it.active && it.conf.isCustomized }
         .map { "${it.packageName}:${if (it.conf.agg) "1" else "0"}:${it.conf.policy}:${it.conf.zone.ifEmpty { "1" }}:${if (it.conf.aggHal) "1" else "0"}" }
     val res1 = exec("printf %s ${shellQuote(customLines.joinToString("\n"))} > $APP_CONFIGS_PATH")
     val res2 = exec("printf %s ${shellQuote(activePackages.joinToString("\n"))} > $PORN_ARCHIVE_PATH")
-    if (!res1.ok || !res2.ok) {
-        toast("Failed to save config: ${res1.stderr.ifEmpty { res2.stderr }}")
-    }
+    if (!res1.ok || !res2.ok) return false
+    return true
 }
 
 /** Icon base64 for a package; '' if unavailable. */
@@ -234,12 +233,13 @@ suspend fun fetchCurrentPolicy(): String {
     return exec("cat /sys/class/thermal/thermal_zone0/policy 2>/dev/null || true").stdout.trim()
 }
 
-suspend fun applyPolicy(value: String) {
-    exec(
-        "for z in /sys/class/thermal/thermal_zone*; do chmod 644 \"\$z/policy\" 2>/dev/null; " +
-            "echo ${shellQuote(value)} > \"\$z/policy\" 2>/dev/null; done; " +
-            "echo ${shellQuote(value)} > $MODULE_DIR/zpolicy 2>/dev/null || true",
-    )
+suspend fun applyPolicy(value: String): Boolean {
+    return exec(
+        "failed=0; for z in /sys/class/thermal/thermal_zone*; do " +
+            "[ -e \"\$z/policy\" ] || continue; chmod 644 \"\$z/policy\" 2>/dev/null || failed=1; " +
+            "echo ${shellQuote(value)} > \"\$z/policy\" 2>/dev/null || failed=1; done; " +
+            "echo ${shellQuote(value)} > $MODULE_DIR/zpolicy 2>/dev/null || failed=1; exit \$failed",
+    ).ok
 }
 
 // ---------- Panic ----------
@@ -257,8 +257,7 @@ suspend fun applyPanicState(disable: Boolean, onSuccess: () -> Unit, onFail: () 
         append("\"; ) >/dev/null 2>&1 &")
     }
     val r = exec(panicScript)
-    if (r.ok) {
-        setConfigValue("DISABLE_PANIC", if (disable) "1" else "0")
+    if (r.ok && setConfigValue("DISABLE_PANIC", if (disable) "1" else "0")) {
         onSuccess()
     } else {
         onFail()
@@ -391,9 +390,10 @@ suspend fun writeBannerFile(dataUrl: String, ext: String): Boolean {
     }
     var ok = true
     for (t in targets) {
-        val r = exec("base64 -d $tmpB64 > ${shellQuote(t)} 2>/dev/null && rm -f $tmpB64")
+        val r = exec("base64 -d $tmpB64 > ${shellQuote(t)} 2>/dev/null")
         if (!r.ok) ok = false
     }
+    exec("rm -f $tmpB64")
     if (!ok) return false
     // verify size
     val expected = decodeBase64(b64)?.size ?: -1
@@ -401,6 +401,7 @@ suspend fun writeBannerFile(dataUrl: String, ext: String): Boolean {
         val wcOut = exec("wc -c < ${shellQuote(targets[0])} 2>/dev/null || echo 0").stdout.trim().toLongOrNull() ?: -1L
         if (wcOut != expected.toLong()) return false
     }
+    storeSet("licking_banner_data", dataUrl)
     storeSet("licking_banner_custom", "1")
     return true
 }
@@ -427,21 +428,21 @@ suspend fun pickAndSaveBanner(scope: CoroutineScope, onResult: (Boolean, String)
             onResult(false, "type")
             return@launch
         }
-        storeSet("licking_banner_data", img.dataUrl)
-        toast("bannerSaving")
         val ok = writeBannerFile(img.dataUrl, extFor(img.name, img.type))
         onResult(ok, if (ok) "saved" else "failed")
     }
 }
 
-suspend fun resetBanner() {
+suspend fun resetBanner(): Boolean {
     val dir = detectBannerDir()
-    exec(
+    val result = exec(
         "rm -f ${shellQuote(dir)}/banner_custom.* $MODULE_DIR/webroot/banner_custom.* " +
-            "$MODULE_DIR/webui/banner_custom.* /data/adb/licking_banner.* 2>/dev/null || true",
+            "$MODULE_DIR/webui/banner_custom.* /data/adb/licking_banner.* 2>/dev/null",
     )
+    if (!result.ok) return false
     storeRemove("licking_banner_custom")
     storeRemove("licking_banner_data")
+    return true
 }
 
 // ---------- Monet ----------

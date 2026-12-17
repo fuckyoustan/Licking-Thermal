@@ -29,6 +29,17 @@ private external fun lickExecJs(cmd: String, cb: (Int, String, String) -> Unit)
 @OptIn(ExperimentalWasmJsInterop::class)
 @JsFun(
     """
+    function lickHostAvailable() {
+        try { return !!(window.ksu && typeof window.ksu.exec === 'function'); }
+        catch (e) { return false; }
+    }
+    """,
+)
+private external fun lickHostAvailableJs(): Boolean
+
+@OptIn(ExperimentalWasmJsInterop::class)
+@JsFun(
+    """
     function lickFetchText(url, onOk, onErr) {
         try {
             fetch(url, { cache: 'no-store' })
@@ -282,6 +293,7 @@ internal suspend fun execOk(cmd: String): String {
 internal fun storeGet(key: String): String = lickStoreGetJs(key)
 internal fun storeSet(key: String, value: String) = lickStoreSetJs(key, value)
 internal fun storeRemove(key: String) = lickStoreRemoveJs(key)
+internal fun hostAvailable(): Boolean = lickHostAvailableJs()
 internal fun toast(msg: String) = lickToastJs(msg)
 internal fun fullScreen(on: Boolean): Boolean = lickFullScreenJs(on)
 internal fun edgeToEdge() = lickEdgeToEdgeJs()

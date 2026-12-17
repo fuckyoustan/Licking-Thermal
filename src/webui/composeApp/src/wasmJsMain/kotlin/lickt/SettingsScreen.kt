@@ -50,6 +50,7 @@ fun SettingsScreen(state: AppState, scrollBehavior: ScrollBehavior) {
         modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
         contentPadding = PaddingValues(bottom = 24.dp),
     ) {
+        if (!state.hostReady) item { HostUnavailable(state) }
         // ---- Global Config ----
         item { SmallTitle(state.t("thermalConfig")) }
         item {
@@ -57,105 +58,88 @@ fun SettingsScreen(state: AppState, scrollBehavior: ScrollBehavior) {
                 SwitchPreference(
                     checked = state.hal,
                     onCheckedChange = { on ->
-                        state.hal = on
-                        scope.launch(Dispatchers.Default) {
-                            setConfigValue("HAL", if (on) "1" else "0")
-                            toast(state.t("toastSaved"))
-                        }
+                        state.setGlobal("HAL", if (on) "1" else "0") { state.hal = on }
                     },
                     title = state.t("aggMode"),
+                    enabled = state.hostReady,
                     endActions = {
-                        InfoIcon(onClick = { state.infoKey = "aggressive" })
+                        InfoIcon(onClick = { state.infoKey = "aggressive" }, description = state.t("aggMode"))
                     },
                 )
                 if (state.hal) {
                     SwitchPreference(
                         checked = state.aggHal,
                         onCheckedChange = { on ->
-                            state.aggHal = on
-                            scope.launch(Dispatchers.Default) {
-                                setConfigValue("AggHal", if (on) "1" else "0")
-                                toast(state.t("toastSaved"))
-                            }
+                        state.setGlobal("AggHal", if (on) "1" else "0") { state.aggHal = on }
                         },
                         title = state.t("disableHal"),
+                        enabled = state.hostReady,
                         endActions = {
-                            InfoIcon(onClick = { state.infoKey = "disableHal" })
+                            InfoIcon(onClick = { state.infoKey = "disableHal" }, description = state.t("disableHal"))
                         },
                     )
                 }
                 SwitchPreference(
                     checked = state.disablePanic,
                     onCheckedChange = { on ->
-                        state.disablePanic = on
+                        if (!state.hostReady) return@SwitchPreference
                         scope.launch(Dispatchers.Default) {
                             applyPanicState(
                                 disable = on,
-                                onSuccess = { toast(state.t("toastSaved")) },
-                                onFail = {
-                                    state.disablePanic = !on
-                                    toast(state.t("toastFailed"))
-                                },
+                                onSuccess = { state.disablePanic = on; toast(state.t("toastSaved")) },
+                                onFail = { toast(state.t("toastFailed")) },
                             )
                         }
                     },
                     title = state.t("disablePanic"),
+                    enabled = state.hostReady,
                     endActions = {
-                        InfoIcon(onClick = { state.infoKey = "kernelPanic" })
+                        InfoIcon(onClick = { state.infoKey = "kernelPanic" }, description = state.t("disablePanic"))
                     },
                 )
                 if (state.mode == "automatic" && state.fastChargeSupported) {
                     SwitchPreference(
                         checked = state.charge,
                         onCheckedChange = { on ->
-                            state.charge = on
-                            scope.launch(Dispatchers.Default) {
-                                setConfigValue("Charge", if (on) "1" else "0")
-                                toast(state.t("toastSaved"))
-                            }
+                        state.setGlobal("Charge", if (on) "1" else "0") { state.charge = on }
                         },
                         title = state.t("fastCharge"),
+                        enabled = state.hostReady,
                         endActions = {
-                            InfoIcon(onClick = { state.infoKey = "fastCharge" })
+                            InfoIcon(onClick = { state.infoKey = "fastCharge" }, description = state.t("fastCharge"))
                         },
                     )
                 }
                 OverlayDropdownPreference(
                     title = state.t("opMode"),
                     items = listOf(
-                        "Auto (By App)",
-                        "Static (Always On)",
+                        state.t("modeAuto"),
+                        state.t("modeStatic"),
                     ),
                     selectedIndex = if (state.mode == "automatic") 0 else 1,
                     onSelectedIndexChange = { idx ->
                         val value = if (idx == 0) "automatic" else "static"
-                        state.mode = value
-                        scope.launch(Dispatchers.Default) {
-                            setConfigValue("MODE", if (idx == 0) "auto" else "static")
-                            toast(state.t("toastSaved"))
-                        }
+                        state.setGlobal("MODE", if (idx == 0) "auto" else "static") { state.mode = value }
                     },
+                    enabled = state.hostReady,
                     startAction = {
-                        InfoIcon(onClick = { state.infoKey = "modeOptions" })
+                        InfoIcon(onClick = { state.infoKey = "modeOptions" }, description = state.t("opMode"))
                     },
                 )
                 OverlayDropdownPreference(
                     title = state.t("thermZone"),
                     items = listOf(
-                        "Kill Thermal Zone",
-                        "Spoof to 30°C",
+                        state.t("zoneKill"),
+                        state.t("zoneSpoof"),
                     ),
                     selectedIndex = if (state.zone == "0") 1 else 0,
                     onSelectedIndexChange = { idx ->
                         val value = if (idx == 1) "0" else "1"
-                        state.zone = value
-                        scope.launch(Dispatchers.Default) {
-                            setConfigValue("ZONE", value)
-                            toast(state.t("toastSaved"))
-                        }
+                        state.setGlobal("ZONE", value) { state.zone = value }
                     },
+                    enabled = state.hostReady,
                     startAction = {
-                        InfoIcon(onClick = { state.infoKey = "thermalZone" })
+                        InfoIcon(onClick = { state.infoKey = "thermalZone" }, description = state.t("thermZone"))
                     },
                 )
                 if (state.zone != "1") {
@@ -164,18 +148,16 @@ fun SettingsScreen(state: AppState, scrollBehavior: ScrollBehavior) {
                         items = state.policies,
                         selectedIndex = state.policies.indexOf(state.currentPolicy).coerceAtLeast(0),
                         onSelectedIndexChange = { idx ->
+                            if (!state.hostReady) return@OverlayDropdownPreference
                             val value = state.policies.getOrNull(idx) ?: run {
                                 state.infoKey = null
                                 return@OverlayDropdownPreference
                             }
-                            state.currentPolicy = value
-                            scope.launch(Dispatchers.Default) {
-                                applyPolicy(value)
-                                toast("${state.t("toastPolicyUpdated")} $value")
-                            }
+                            state.applyGlobalPolicy(value)
                         },
+                        enabled = state.hostReady,
                         startAction = {
-                            InfoIcon(onClick = { state.infoKey = "zonePolicy" })
+                            InfoIcon(onClick = { state.infoKey = "zonePolicy" }, description = state.t("thermPolicy"))
                         },
                     )
                 }
@@ -229,6 +211,7 @@ fun SettingsScreen(state: AppState, scrollBehavior: ScrollBehavior) {
                     onCheckedChange = { on -> state.applyFullscreen(on) },
                     title = state.t("setFullscreen"),
                     summary = state.t("setFullscreenDesc"),
+                    enabled = state.hostReady,
                 )
             }
         }
@@ -258,13 +241,13 @@ private fun BannerCard(state: AppState) {
             if (bmp != null) {
                 Image(
                     bitmap = bmp,
-                    contentDescription = null,
+                    contentDescription = state.t("bannerDescription"),
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
                 Text(
-                    text = "Banner",
+                    text = state.t("bannerFallback"),
                     modifier = Modifier.padding(16.dp),
                     color = MiuixTheme.colorScheme.onSurfaceContainer,
                     fontWeight = FontWeight.Medium,
@@ -274,6 +257,7 @@ private fun BannerCard(state: AppState) {
         BasicComponent(
             title = state.t("setBannerChange"),
             summary = state.t("setBannerFormats"),
+            enabled = state.hostReady,
             startAction = {
                 Icon(
                     imageVector = MiuixIcons.Symbol.Wallpaper.toImageVector(),
@@ -283,6 +267,7 @@ private fun BannerCard(state: AppState) {
                 )
             },
             onClick = {
+                if (!state.hostReady) return@BasicComponent
                 scope.launch(Dispatchers.Default) {
                     pickAndSaveBanner(state.scope) { ok, reason ->
                         when {
@@ -293,6 +278,7 @@ private fun BannerCard(state: AppState) {
                             reason == "size" -> toast(state.t("bannerTooBig"))
                             reason == "type" -> toast(state.t("bannerBadType"))
                             reason == "read" -> toast(state.t("bannerReadFailed"))
+                            reason == "failed" -> state.reportWriteFailure()
                         }
                     }
                 }
@@ -300,11 +286,14 @@ private fun BannerCard(state: AppState) {
         )
         ArrowPreference(
             title = state.t("setBannerReset"),
+            enabled = state.hostReady,
             onClick = {
+                if (!state.hostReady) return@ArrowPreference
                 scope.launch(Dispatchers.Default) {
-                    resetBanner()
-                    toast(state.t("bannerReset"))
-                    state.refreshBanner()
+                    if (resetBanner()) {
+                        toast(state.t("bannerReset"))
+                        state.refreshBanner()
+                    } else state.reportWriteFailure()
                 }
             },
         )
