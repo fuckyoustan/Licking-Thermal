@@ -71,30 +71,15 @@ jobs:
           export CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi21-clang"
           cargo build --release --manifest-path "$BIN_DIR/Cargo.toml" --target armv7-linux-androideabi
 
-      - name: Setup Java for WebUI
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-
-      - name: Build WebUI (Compose WasmJS)
-        shell: bash
-        run: |
-          cd src/webui
-          chmod +x gradlew
-          ./gradlew :composeApp:wasmJsBrowserDistribution --no-daemon
-
       - name: Assemble module zip
         shell: bash
         run: |
           set -euo pipefail
           STAGE="$(mktemp -d)"
-          mkdir -p "$STAGE/META-INF" "$STAGE/webroot/assets" "$STAGE/PornArchive" "$STAGE/system/bin"
+          mkdir -p "$STAGE/META-INF" "$STAGE/webroot" "$STAGE/PornArchive" "$STAGE/system/bin"
           cp -a src/META-INF/. "$STAGE/META-INF/"
           cp src/service.sh src/customize.sh src/uninstall.sh src/module.prop "$STAGE/"
-          cp -a src/webui/composeApp/build/dist/wasmJs/productionExecutable/. "$STAGE/webroot/"
-          cp -a src/webroot/assets/lang "$STAGE/webroot/assets/lang"
-          cp src/webroot/assets/banner.jpg src/webroot/assets/shit.jpg "$STAGE/webroot/assets/" 2>/dev/null || true
+          cp -a src/webroot/. "$STAGE/webroot/"
           cp src/PornArchive/PornCategories.txt "$STAGE/PornArchive/"
           [ -f banner.jpg ] && cp banner.jpg "$STAGE/webroot/assets/banner.jpg"
           cp "$BIN_DIR/target/aarch64-linux-android/release/LickT" "$STAGE/system/bin/LickT-arm64"
