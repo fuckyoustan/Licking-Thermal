@@ -2,6 +2,7 @@
 
 import androidx.compose.runtime.Composable
 import androidx.compose.foundation.layout.Column
+import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.glass.glassDialogSurface
 import top.yukonga.miuix.kmp.basic.Text
@@ -23,6 +24,7 @@ fun AppSettingsDialog(state: AppState, entry: AppEntry, backdrop: Backdrop) {
         surface = if (state.blur) glassDialogSurface(backdrop = backdrop) else null,
         content = {
             Column {
+                SmallTitle(state.t("asSectionApp"))
                 SwitchPreference(
                     checked = entry.active,
                     onCheckedChange = { on ->
@@ -47,6 +49,7 @@ fun AppSettingsDialog(state: AppState, entry: AppEntry, backdrop: Backdrop) {
                     summary = state.t("asCustomConfigDesc"),
                     enabled = state.hostReady,
                 )
+                SmallTitle(state.t("asSectionPref"))
                 val enabled = conf.isCustomized
                 SwitchPreference(
                     checked = conf.agg,

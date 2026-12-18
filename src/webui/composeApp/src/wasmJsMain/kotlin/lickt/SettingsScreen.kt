@@ -24,10 +24,10 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import top.yukonga.miuix.kmp.blur.Backdrop
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.BasicComponent
-import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.ScrollBehavior
 import top.yukonga.miuix.kmp.basic.SmallTitle
@@ -43,18 +43,18 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 // ---------- Settings screen ----------
 
 @Composable
-fun SettingsScreen(state: AppState, scrollBehavior: ScrollBehavior) {
+fun SettingsScreen(state: AppState, scrollBehavior: ScrollBehavior, backdrop: Backdrop? = null) {
     val scope = rememberCoroutineScope()
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
         contentPadding = PaddingValues(bottom = 24.dp),
     ) {
-        if (!state.hostReady) item { HostUnavailable(state) }
+        if (!state.hostReady) item { HostUnavailable(state, backdrop = backdrop, glassEnabled = state.blur) }
         // ---- Global Config ----
         item { SmallTitle(state.t("thermalConfig")) }
         item {
-            PrefCard {
+            PrefCard(backdrop, state.blur) {
                 SwitchPreference(
                     checked = state.hal,
                     onCheckedChange = { on ->
@@ -166,9 +166,8 @@ fun SettingsScreen(state: AppState, scrollBehavior: ScrollBehavior) {
 
         // ---- Appearance ----
         item { SmallTitle(state.t("setSectionAppearance")) }
-        item { BannerCard(state) }
         item {
-            PrefCard {
+            PrefCard(backdrop, state.blur) {
                 SwitchPreference(
                     checked = state.monet,
                     onCheckedChange = { state.setMonet(it) },
@@ -194,10 +193,14 @@ fun SettingsScreen(state: AppState, scrollBehavior: ScrollBehavior) {
             }
         }
 
+        // ---- Banner ----
+        item { SmallTitle(state.t("setSectionBanner")) }
+        item { BannerCard(state, backdrop) }
+
         // ---- General ----
         item { SmallTitle(state.t("setSectionGeneral")) }
         item {
-            PrefCard {
+            PrefCard(backdrop, state.blur) {
                 OverlayDropdownPreference(
                     title = state.t("setLang"),
                     items = langNames().map { it.second },
@@ -221,7 +224,7 @@ fun SettingsScreen(state: AppState, scrollBehavior: ScrollBehavior) {
 // ---------- Banner card ----------
 
 @Composable
-private fun BannerCard(state: AppState) {
+private fun BannerCard(state: AppState, backdrop: Backdrop?) {
     val scope = rememberCoroutineScope()
     var previewState by remember { mutableStateOf<ImageBitmap?>(null) }
 
@@ -229,7 +232,7 @@ private fun BannerCard(state: AppState) {
         previewState = state.bannerBytes?.let { decodeImage(it) }
     }
 
-    PrefCard {
+    PrefCard(backdrop, state.blur) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()

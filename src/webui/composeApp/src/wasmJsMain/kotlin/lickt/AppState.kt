@@ -17,7 +17,7 @@ class AppState(val scope: CoroutineScope) {
     var monetSeed by mutableStateOf<String?>(null)
     var darkBySystem by mutableStateOf(false)
     var hostReady by mutableStateOf(hostAvailable())
-    var homeLoading by mutableStateOf(false)
+    var homeLoading by mutableStateOf(true)
     var homeError by mutableStateOf(false)
     var appsLoading by mutableStateOf(false)
     var appsLoaded by mutableStateOf(false)

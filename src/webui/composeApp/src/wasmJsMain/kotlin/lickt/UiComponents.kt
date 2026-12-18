@@ -1,6 +1,7 @@
 package lickt
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -25,14 +27,30 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Info
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.blur.Backdrop
+import top.yukonga.miuix.kmp.glass.glassPanel
+import top.yukonga.miuix.kmp.material.GlassShape
 
 @Composable
-fun PrefCard(content: @Composable () -> Unit) {
-    Card(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-        insideMargin = PaddingValues(0.dp),
-        content = { Column(Modifier.fillMaxWidth()) { content() } },
-    )
+fun PrefCard(backdrop: Backdrop? = null, glassEnabled: Boolean = false, content: @Composable () -> Unit) {
+    if (glassEnabled) {
+        val shape = RoundedCornerShape(24.dp)
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+                .glassPanel(
+                    backdrop = backdrop,
+                    shape = GlassShape(24.dp),
+                    fallback = Modifier.clip(shape).background(MiuixTheme.colorScheme.surfaceContainer),
+                ),
+        ) { content() }
+    } else {
+        Card(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            cornerRadius = 24.dp,
+            insideMargin = PaddingValues(0.dp),
+            content = { Column(Modifier.fillMaxWidth()) { content() } },
+        )
+    }
 }
 
 @Composable
@@ -51,8 +69,8 @@ fun InfoIcon(onClick: () -> Unit, description: String) {
 }
 
 @Composable
-fun HostUnavailable(state: AppState, message: String = state.t("hostUnavailable")) {
-    PrefCard {
+fun HostUnavailable(state: AppState, message: String = state.t("hostUnavailable"), backdrop: Backdrop? = null, glassEnabled: Boolean = false) {
+    PrefCard(backdrop, glassEnabled) {
         Text(
             text = message,
             modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -68,7 +86,7 @@ fun DeviceRow(label: String, value: String) {
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(text = label, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-        Text(text = value, textAlign = TextAlign.End, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 16.dp))
+        Text(text = label, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.weight(0.4f))
+        Text(text = value, textAlign = TextAlign.End, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(0.6f).padding(start = 16.dp))
     }
 }
