@@ -1,15 +1,18 @@
 package lickt
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -23,21 +26,19 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.blur.Backdrop
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.BasicComponent
-import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.ScrollBehavior
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Wallpaper
+import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
-import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 // ---------- Settings screen ----------
@@ -45,11 +46,25 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 @Composable
 fun SettingsScreen(state: AppState, scrollBehavior: ScrollBehavior, backdrop: Backdrop? = null) {
     val scope = rememberCoroutineScope()
+    var developerAvatar by remember { mutableStateOf<ImageBitmap?>(null) }
+
+    LaunchedEffect(Unit) {
+        developerAvatar = fetchBytes("assets/shit.jpg")?.let(::decodeImage)
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
         contentPadding = PaddingValues(bottom = 24.dp),
     ) {
+        item {
+            Text(
+                text = state.t("navSettings"),
+                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, top = 8.dp, bottom = 10.dp),
+                color = MiuixTheme.colorScheme.onSurface,
+                fontSize = 32.sp,
+                fontWeight = FontWeight.Normal,
+            )
+        }
         if (!state.hostReady) item { HostUnavailable(state, backdrop = backdrop, glassEnabled = state.blur) }
         // ---- Global Config ----
         item { SmallTitle(state.t("thermalConfig")) }
@@ -168,6 +183,41 @@ fun SettingsScreen(state: AppState, scrollBehavior: ScrollBehavior, backdrop: Ba
         item { SmallTitle(state.t("setSectionAppearance")) }
         item {
             PrefCard(backdrop, state.blur) {
+                BasicComponent(
+                    title = state.t("setBannerChange"),
+                    summary = state.t("setBannerFormats"),
+                    enabled = state.hostReady,
+                    onClick = {
+                        if (!state.hostReady) return@BasicComponent
+                        scope.launch(Dispatchers.Default) {
+                            pickAndSaveBanner(state.scope) { ok, reason ->
+                                when {
+                                    ok -> {
+                                        toast(state.t("bannerSaved"))
+                                        state.refreshBanner()
+                                    }
+                                    reason == "size" -> toast(state.t("bannerTooBig"))
+                                    reason == "type" -> toast(state.t("bannerBadType"))
+                                    reason == "read" -> toast(state.t("bannerReadFailed"))
+                                    reason == "failed" -> state.reportWriteFailure()
+                                }
+                            }
+                        }
+                    },
+                )
+                ArrowPreference(
+                    title = state.t("setBannerReset"),
+                    enabled = state.hostReady,
+                    onClick = {
+                        if (!state.hostReady) return@ArrowPreference
+                        scope.launch(Dispatchers.Default) {
+                            if (resetBanner()) {
+                                toast(state.t("bannerReset"))
+                                state.refreshBanner()
+                            } else state.reportWriteFailure()
+                        }
+                    },
+                )
                 SwitchPreference(
                     checked = state.monet,
                     onCheckedChange = { state.setMonet(it) },
@@ -193,10 +243,6 @@ fun SettingsScreen(state: AppState, scrollBehavior: ScrollBehavior, backdrop: Ba
             }
         }
 
-        // ---- Banner ----
-        item { SmallTitle(state.t("setSectionBanner")) }
-        item { BannerCard(state, backdrop) }
-
         // ---- General ----
         item { SmallTitle(state.t("setSectionGeneral")) }
         item {
@@ -218,87 +264,56 @@ fun SettingsScreen(state: AppState, scrollBehavior: ScrollBehavior, backdrop: Ba
                 )
             }
         }
-    }
-}
 
-// ---------- Banner card ----------
-
-@Composable
-private fun BannerCard(state: AppState, backdrop: Backdrop?) {
-    val scope = rememberCoroutineScope()
-    var previewState by remember { mutableStateOf<ImageBitmap?>(null) }
-
-    LaunchedEffect(state.bannerBytes) {
-        previewState = state.bannerBytes?.let { decodeImage(it) }
-    }
-
-    PrefCard(backdrop, state.blur) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp)
-                .height(110.dp)
-                .clip(RoundedCornerShape(12.dp)),
-        ) {
-            val bmp = previewState
-            if (bmp != null) {
-                Image(
-                    bitmap = bmp,
-                    contentDescription = state.t("bannerDescription"),
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                Text(
-                    text = state.t("bannerFallback"),
-                    modifier = Modifier.padding(16.dp),
-                    color = MiuixTheme.colorScheme.onSurfaceContainer,
-                    fontWeight = FontWeight.Medium,
-                )
-            }
-        }
-        BasicComponent(
-            title = state.t("setBannerChange"),
-            summary = state.t("setBannerFormats"),
-            enabled = state.hostReady,
-            startAction = {
-                Icon(
-                    imageVector = MiuixIcons.Symbol.Wallpaper.toImageVector(),
-                    contentDescription = null,
-                    tint = MiuixTheme.colorScheme.primary,
-                    modifier = Modifier.height(24.dp),
-                )
-            },
-            onClick = {
-                if (!state.hostReady) return@BasicComponent
-                scope.launch(Dispatchers.Default) {
-                    pickAndSaveBanner(state.scope) { ok, reason ->
-                        when {
-                            ok -> {
-                                toast(state.t("bannerSaved"))
-                                state.refreshBanner()
-                            }
-                            reason == "size" -> toast(state.t("bannerTooBig"))
-                            reason == "type" -> toast(state.t("bannerBadType"))
-                            reason == "read" -> toast(state.t("bannerReadFailed"))
-                            reason == "failed" -> state.reportWriteFailure()
+        // ---- Developer ----
+        item { SmallTitle(state.t("setSectionDev")) }
+        item {
+            PrefCard(backdrop, state.blur) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 20.dp),
+                    horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val avatar = developerAvatar
+                    if (avatar != null) {
+                        Image(
+                            bitmap = avatar,
+                            contentDescription = "Developer avatar",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(72.dp).clip(CircleShape),
+                        )
+                    } else {
+                        Box(
+                            Modifier.size(72.dp).clip(CircleShape)
+                                .background(MiuixTheme.colorScheme.surfaceContainerHigh),
+                            contentAlignment = androidx.compose.ui.Alignment.Center,
+                        ) {
+                            Text("F", color = MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 28.sp)
                         }
                     }
+                    Text(
+                        text = "@fuckyoustan",
+                        color = MiuixTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(state.t("devDescFull"), color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        TextButton(
+                            text = state.t("devGithub"),
+                            onClick = { scope.launch { openExternalLink(DEV_GITHUB_URL) } },
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            text = state.t("devTelegram"),
+                            onClick = { scope.launch { openExternalLink(DEV_TELEGRAM_URL) } },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
-            },
-        )
-        ArrowPreference(
-            title = state.t("setBannerReset"),
-            enabled = state.hostReady,
-            onClick = {
-                if (!state.hostReady) return@ArrowPreference
-                scope.launch(Dispatchers.Default) {
-                    if (resetBanner()) {
-                        toast(state.t("bannerReset"))
-                        state.refreshBanner()
-                    } else state.reportWriteFailure()
-                }
-            },
-        )
+            }
+        }
     }
 }
