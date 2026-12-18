@@ -44,6 +44,11 @@ describe('Apps view', () => {
     expect(html).toContain('data-enabled="true"')
     expect(html).toContain('href="/apps/org.example.enabled"')
     expect(html).toContain('data-enabled="false"')
+    expect(html).toContain('bg-surface-container')
+    expect(html).toContain('md3-list')
+    expect(html).toContain('w-12 h-12 rounded-full')
+    expect(html).toContain('bg-surface-dim')
+    expect(html.match(/>Enabled</g) || []).toHaveLength(1)
   })
 
   it('shows loading, empty and clear-search states', async () => {

@@ -112,5 +112,21 @@
       "title": "Nonaktifkan Thermal HAL",
       "text": "Menghentikan layanan thermal hardware. Hanya tersedia saat Aggressive Mode aktif. Menggunakan bind mount."
     }
-  }
+  },
+  "settingsThermalTitle": "Optimasi Thermal",
+  "settingsThermalDesc": "Nonaktifkan optimasi agresif yang dapat memanaskan perangkat",
+  "settingsThermalNote": "Perubahan langsung diterapkan. Beberapa optimasi hanya muncul jika didukung perangkat Anda.",
+  "settingsModeZoneTitle": "Mode & Zona",
+  "settingsModeZoneDesc": "Pilih mode operasi, zona thermal, dan kebijakan",
+  "settingsAppearanceDesc": "Atur banner, warna, blur, dan layar penuh",
+  "settingsLanguageDesc": "Pilih bahasa aplikasi",
+  "settingsDeveloperDesc": "Profil dan tautan pengembang",
+  "settingsLinks": "Tautan",
+  "settingsSectionOthers": "Lainnya",
+  "asLaunchApp": "Buka aplikasi",
+  "asAppInfo": "Info aplikasi",
+  "asMoreActions": "Tindakan lainnya",
+  "saveLogExporting": "Mengekspor log…",
+  "saveLogSuccess": "Log disimpan ke Downloads",
+  "btnClose": "Tutup"
 }

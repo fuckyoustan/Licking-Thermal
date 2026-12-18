@@ -42,8 +42,13 @@ describe('Home view', () => {
     const html = await renderHome()
 
     expect(html).toContain('data-home-status="Horny"')
+    expect(html).toContain('bg-secondary-container')
     expect(html).toContain('PID: 4242')
     expect(html).toContain('2.1')
+    expect(html).toContain('Device')
+    expect(html).toContain('assets/shit.jpg')
+    expect(html).toContain('./assets/banner.jpg')
+    expect(html).toContain('data-action="save-log"')
     expect(html).toContain('https://t.me/EverythingAboutArchive/221')
   })
 })

@@ -112,5 +112,21 @@
       "title": "Pateni Thermal HAL",
       "text": "Mandegake layanan thermal hardware. Mung bisa dienggo nalika Aggressive Mode urip. Nggunakake bind mount."
     }
-  }
+  },
+  "settingsThermalTitle": "Setelan Thermal",
+  "settingsThermalDesc": "Pateni setelan agresif sing bisa nggawe piranti panas",
+  "settingsThermalNote": "Owahan langsung ditrapake. Sawetara setelan mung katon yen didhukung piranti sampeyan.",
+  "settingsModeZoneTitle": "Mode & Zona",
+  "settingsModeZoneDesc": "Pilih mode operasi, zona thermal, lan kabijakan",
+  "settingsAppearanceDesc": "Atur banner, werna, blur, lan layar kebak",
+  "settingsLanguageDesc": "Pilih basa aplikasi",
+  "settingsDeveloperDesc": "Profil lan tautan pangembang",
+  "settingsLinks": "Tautan",
+  "settingsSectionOthers": "Liyane",
+  "asLaunchApp": "Bukak aplikasi",
+  "asAppInfo": "Info aplikasi",
+  "asMoreActions": "Tindakan liyane",
+  "saveLogExporting": "Ngirim log…",
+  "saveLogSuccess": "Log disimpen ing Downloads",
+  "btnClose": "Tutup"
 }

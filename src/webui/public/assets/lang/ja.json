@@ -112,5 +112,21 @@
       "title": "サーマルHALを無効化",
       "text": "ハードウェアのサーマルサービスを停止します。Aggressive Mode が有効なときのみ使用できます。バインドマウントを使用します。"
     }
-  }
+  },
+  "settingsThermalTitle": "サーマル調整",
+  "settingsThermalDesc": "端末が熱くなる可能性のある積極的な調整を無効にします",
+  "settingsThermalNote": "変更はすぐに適用されます。一部の調整は端末が対応している場合にのみ表示されます。",
+  "settingsModeZoneTitle": "モードとゾーン",
+  "settingsModeZoneDesc": "動作モード、サーマルゾーン、ポリシーを選択します",
+  "settingsAppearanceDesc": "バナー、色、ぼかし、全画面をカスタマイズします",
+  "settingsLanguageDesc": "アプリの言語を選択します",
+  "settingsDeveloperDesc": "開発者のプロフィールとリンク",
+  "settingsLinks": "リンク",
+  "settingsSectionOthers": "その他",
+  "asLaunchApp": "アプリを起動",
+  "asAppInfo": "アプリ情報",
+  "asMoreActions": "その他の操作",
+  "saveLogExporting": "ログをエクスポート中…",
+  "saveLogSuccess": "ログをDownloadsに保存しました",
+  "btnClose": "閉じる"
 }

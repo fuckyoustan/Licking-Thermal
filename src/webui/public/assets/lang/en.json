@@ -112,5 +112,21 @@
       "title": "Disable Thermal HAL",
       "text": "Stops hardware thermal services. Only available when Aggressive Mode is ON. Uses bind mounts."
     }
-  }
+  },
+  "settingsThermalTitle": "Thermal Tweaks",
+  "settingsThermalDesc": "Disable aggressive tweaks that may heat the device",
+  "settingsThermalNote": "Changes apply immediately. Some tweaks only appear when supported by your device.",
+  "settingsModeZoneTitle": "Mode & Zone",
+  "settingsModeZoneDesc": "Choose operation mode, thermal zone, and policy",
+  "settingsAppearanceDesc": "Customize banner, colors, blur, and full screen",
+  "settingsLanguageDesc": "Choose the app language",
+  "settingsDeveloperDesc": "Developer profile and links",
+  "settingsLinks": "Links",
+  "settingsSectionOthers": "Others",
+  "asLaunchApp": "Launch app",
+  "asAppInfo": "App info",
+  "asMoreActions": "More actions",
+  "saveLogExporting": "Exporting log…",
+  "saveLogSuccess": "Log saved to Downloads",
+  "btnClose": "Close"
 }
