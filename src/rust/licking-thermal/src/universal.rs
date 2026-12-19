@@ -237,25 +237,34 @@ fn thermal_services() -> &'static Vec<String> {
 }
 
 /// AiUehara (aggressive/amature) and MelenaTara (balance).
-pub fn init_thermal(action: &str) {
+pub fn init_thermal(action: &str) -> bool {
     log("INFO", &format!("init_thermal: {} thermal services", action));
     let names = thermal_services();
     if names.is_empty() {
         log("INFO", "init_thermal: no matching thermal service found in init files");
     }
+    let mut succeeded = true;
     for name in names.iter() {
-        if action == "stop" {
-            run("setprop", &["ctl.stop", name]);
+        let result = if action == "stop" {
+            run("setprop", &["ctl.stop", name])
         } else {
-            run("setprop", &["ctl.start", name]);
+            run("setprop", &["ctl.start", name])
+        };
+        if !result {
+            succeeded = false;
         }
     }
-    log("SUCCESS", &format!("init_thermal: {} done", action));
+    if succeeded {
+        log("SUCCESS", &format!("init_thermal: {} done", action));
+    } else {
+        log("ERROR", &format!("init_thermal: {} had failed command(s)", action));
+    }
+    succeeded
 }
 
 #[cfg(test)]
 mod tests {
-    use super::is_thermal_lib;
+    use super::{is_thermal_lib, scan_succeeded};
 
     #[test]
     fn thermal_lib_predicate_matches_hal_libraries() {
@@ -266,17 +275,23 @@ mod tests {
         assert!(!is_thermal_lib("thermal-engine.rc"));
         assert!(!is_thermal_lib("libsurfaceflinger.so"));
     }
+
+    #[test]
+    fn fast_charge_scan_reports_operation_failure() {
+        assert!(scan_succeeded(4, 4));
+        assert!(!scan_succeeded(4, 5));
+    }
 }
 
 /// NicoleMurkovski (aggressive/amature) and FunkyTown (balance).
-pub fn mqsas(action: &str) {
+pub fn mqsas(action: &str) -> bool {
     let status = run_out("service", &["check", "miui.mqsas.IMQSNative"]);
     if status.contains("not found") {
         log(
             "INFO",
             "mqsas: miui.mqsas.IMQSNative not found on this ROM, skip",
         );
-        return;
+        return true;
     }
     let names = init_service_names(|line| {
         let rest = line
@@ -297,8 +312,9 @@ pub fn mqsas(action: &str) {
     if names.is_empty() {
         log("INFO", "mqsas: no matching miui/thermal service name found");
     }
+    let mut succeeded = true;
     for name in names {
-        run(
+        if !run(
             "service",
             &[
                 "call",
@@ -317,9 +333,16 @@ pub fn mqsas(action: &str) {
                 "i32",
                 "1",
             ],
-        );
+        ) {
+            succeeded = false;
+        }
     }
-    log("SUCCESS", &format!("mqsas: {} done", action));
+    if succeeded {
+        log("SUCCESS", &format!("mqsas: {} done", action));
+    } else {
+        log("ERROR", &format!("mqsas: {} had failed command(s)", action));
+    }
+    succeeded
 }
 
 fn is_thermal_lib(name: &str) -> bool {
@@ -378,10 +401,10 @@ pub fn hal_bind() {
 }
 
 /// EvaAngelina
-pub fn hal_umount() {
+pub fn hal_umount() -> bool {
     if !is_file(HAL_MOUNT_MARKER) {
         log("INFO", "hal_umount: mount state is not active, skip library scan");
-        return;
+        return true;
     }
     let files = thermal_libs();
     log(
@@ -400,11 +423,15 @@ pub fn hal_umount() {
         }
     }
     if all_unmounted {
-        let _ = fs::remove_file(HAL_MOUNT_MARKER);
+        if fs::remove_file(HAL_MOUNT_MARKER).is_err() && is_file(HAL_MOUNT_MARKER) {
+            log("ERROR", "hal_umount: could not remove mount marker");
+            return false;
+        }
         log("SUCCESS", "hal_umount: done");
     } else {
         log("ERROR", "hal_umount: some thermal library mounts could not be removed");
     }
+    all_unmounted
 }
 
 /// KitanoMina
@@ -448,7 +475,11 @@ pub fn cpu_online() {
 }
 
 /// Helper for the fast charge scanner used by the daemon.
-pub fn fast_charge_scan(value: &str) {
+fn scan_succeeded(failures_before: usize, failures_after: usize) -> bool {
+    failures_before == failures_after
+}
+
+pub fn fast_charge_scan(value: &str) -> bool {
     let patterns = [
         "fast_charge",
         "boost_mode",
@@ -467,6 +498,7 @@ pub fn fast_charge_scan(value: &str) {
     collect_files("/sys/kernel", &predicate, &mut files);
     collect_files("/sys/class", &predicate, &mut files);
     let files = dedupe(files);
+    let failures_before = operation_failure_count();
     log(
         "INFO",
         &format!("fast_charge_scan: setting {} node(s) to '{}'", files.len(), value),
@@ -474,7 +506,13 @@ pub fn fast_charge_scan(value: &str) {
     for file in files {
         put(&file, value);
     }
-    log("SUCCESS", &format!("fast_charge_scan: done (value={})", value));
+    let succeeded = scan_succeeded(failures_before, operation_failure_count());
+    if succeeded {
+        log("SUCCESS", &format!("fast_charge_scan: done (value={})", value));
+    } else {
+        log("ERROR", &format!("fast_charge_scan: failed (value={})", value));
+    }
+    succeeded
 }
 
 /// DISABLE_PANIC block of service.sh.

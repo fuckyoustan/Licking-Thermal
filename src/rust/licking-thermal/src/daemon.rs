@@ -893,18 +893,26 @@ fn fast_charge_on(limit_charge: &[PathBuf]) -> bool {
         let _ = restore_backup();
         return false;
     }
-    universal::fast_charge_scan("1");
+    if !universal::fast_charge_scan("1") {
+        log("ERROR", "fast charge: scanner enable failed, restoring partial changes");
+        let _ = universal::fast_charge_scan("0");
+        let _ = restore_backup();
+        return false;
+    }
     log("SUCCESS", "fast charge: enabled");
     true
 }
 
 fn fast_charge_off() -> bool {
     log("INFO", "fast charge: disabling, restoring backup");
+    if !universal::fast_charge_scan("0") {
+        log("ERROR", "fast charge: scanner disable failed, keeping backup for retry");
+        return false;
+    }
     if !restore_backup() {
         log("ERROR", "fast charge: restore incomplete, keeping fast charge nodes unchanged");
         return false;
     }
-    universal::fast_charge_scan("0");
     log("SUCCESS", "fast charge: disabled");
     true
 }
@@ -1003,8 +1011,10 @@ pub fn run_daemon() {
     log("INFO", &format!("daemon: using chip {}", caps.describe()));
 
     log("INFO", "daemon: restoring thermal state before monitoring apps");
-    if !balance::run(&caps) {
-        log("ERROR", "daemon: startup thermal restore reported failed operations");
+    while !balance::run(&caps) {
+        log("ERROR", "daemon: startup thermal restore failed, retrying before monitoring");
+        set_tag("service");
+        sleep(5);
     }
     write_file(STATE_FILE, "NotHorny\n");
     update_description();

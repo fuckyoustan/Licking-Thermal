@@ -5,6 +5,17 @@ use crate::ops::{self, Mode};
 use crate::universal;
 use crate::util::*;
 
+#[cfg(test)]
+mod tests {
+    use super::restore_steps_succeeded;
+
+    #[test]
+    fn restore_steps_require_all_command_results() {
+        assert!(restore_steps_succeeded(true, true, true));
+        assert!(!restore_steps_succeeded(true, false, true));
+    }
+}
+
 fn conf(key: &str) -> Option<String> {
     let text = fs::read_to_string(format!("{}/thermal.conf", MODPATH)).ok()?;
     for line in text.lines() {
@@ -19,17 +30,28 @@ fn conf(key: &str) -> Option<String> {
     None
 }
 
-fn main2(caps: &Caps, agghal: &str) {
+fn restore_steps_succeeded(hal: bool, thermal: bool, mqsas: bool) -> bool {
+    hal && thermal && mqsas
+}
+
+fn main2(caps: &Caps, agghal: &str) -> bool {
     let _ = caps;
     log(
         "INFO",
         &format!("main2: restoring services (agghal='{}')", agghal),
     );
-    if agghal == "1" {
-        universal::hal_umount();
-        universal::init_thermal("start");
-    }
-    universal::mqsas("start");
+    let hal = if agghal == "1" {
+        universal::hal_umount()
+    } else {
+        true
+    };
+    let thermal = if agghal == "1" {
+        universal::init_thermal("start")
+    } else {
+        true
+    };
+    let mqsas = universal::mqsas("start");
+    restore_steps_succeeded(hal, thermal, mqsas)
 }
 
 fn main1(caps: &Caps, zone: &str) {
@@ -79,13 +101,13 @@ pub fn run(caps: &Caps) -> bool {
     let agghal = read_trim(format!("{}/CurrentAggHalState", MODPATH));
     log("INFO", &format!("CurrentAggHalState='{}'", agghal));
 
-    main2(caps, &agghal);
+    let services_restored = main2(caps, &agghal);
     log("INFO", "sleep 1");
     sleep(1);
 
     main1(caps, &zone);
 
-    let restored = operation_failure_count() == failures_before;
+    let restored = services_restored && operation_failure_count() == failures_before;
     if restored {
         log("SUCCESS", "Balance Mode execution completed");
     } else {
