@@ -1,0 +1,108 @@
+name: Build → Telegram
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BIN_DIR: src/rust/licking-thermal
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TG_CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Read version and build kind
+        id: kind
+        shell: bash
+        run: |
+          VER="$(sed -n 's/^version=//p' src/module.prop | tr -d '\r')"
+          CODE="$(sed -n 's/^versionCode=//p' src/module.prop | tr -d '\r')"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "kind=🚀 Release" >> "$GITHUB_OUTPUT"
+            echo "label=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+          else
+            echo "kind=🧪 Build Test" >> "$GITHUB_OUTPUT"
+            echo "label=${GITHUB_REF_NAME:-$(echo "$GITHUB_SHA" | cut -c1-7)}" >> "$GITHUB_OUTPUT"
+          fi
+          echo "ver=$VER" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+
+      - name: Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - name: Android NDK
+        id: ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r26d
+          add-to-path: false
+
+      - name: Build arm64-v8a
+        env:
+          NDK: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android21-clang"
+          cargo build --release --manifest-path "$BIN_DIR/Cargo.toml" --target aarch64-linux-android
+
+      - name: Build armeabi-v7a
+        env:
+          NDK: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          export CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi21-clang"
+          cargo build --release --manifest-path "$BIN_DIR/Cargo.toml" --target armv7-linux-androideabi
+
+      - name: Assemble module zip
+        shell: bash
+        run: |
+          set -euo pipefail
+          STAGE="$(mktemp -d)"
+          mkdir -p "$STAGE/META-INF" "$STAGE/webroot" "$STAGE/PornArchive" "$STAGE/system/bin"
+          cp -a src/META-INF/. "$STAGE/META-INF/"
+          cp src/service.sh src/customize.sh src/uninstall.sh src/module.prop "$STAGE/"
+          cp -a src/webroot/. "$STAGE/webroot/"
+          cp src/PornArchive/PornCategories.txt "$STAGE/PornArchive/"
+          [ -f banner.jpg ] && cp banner.jpg "$STAGE/webroot/assets/banner.jpg"
+          cp "$BIN_DIR/target/aarch64-linux-android/release/LickT" "$STAGE/system/bin/LickT-arm64"
+          cp "$BIN_DIR/target/armv7-linux-androideabi/release/LickT" "$STAGE/system/bin/LickT-arm"
+          chmod 0755 "$STAGE/system/bin/LickT-arm64" "$STAGE/system/bin/LickT-arm"
+          ( cd "$STAGE/system/bin" && sha256sum LickT-arm64 > LickT-arm64.sha256 && sha256sum LickT-arm > LickT-arm.sha256 )
+          ( cd "$STAGE" && zip -qr9 "$GITHUB_WORKSPACE/LickingT.zip" . )
+          ls -lh "$GITHUB_WORKSPACE/LickingT.zip"
+
+      - name: Send to Telegram
+        if: env.TG_TOKEN != ''
+        shell: bash
+        env:
+          KIND: ${{ steps.kind.outputs.kind }}
+          LABEL: ${{ steps.kind.outputs.label }}
+          VER: ${{ steps.kind.outputs.ver }}
+          CODE: ${{ steps.kind.outputs.code }}
+        run: |
+          set -euo pipefail
+          CAPTION="$(printf '%s — %s\nversion: %s (%s)\nref: %s\ncommit: %s' \
+            "$KIND" "$LABEL" "$VER" "$CODE" "$GITHUB_REF" "$(git log -1 --pretty='%h %s')")"
+          curl -fsS --retry 3 --retry-delay 2 \
+            -F "chat_id=$TG_CHAT" \
+            -F "document=@LickingT.zip" \
+            -F "caption=$CAPTION" \
+            "https://api.telegram.org/bot$TG_TOKEN/sendDocument" > /dev/null
