@@ -7,12 +7,18 @@ use crate::util::*;
 
 #[cfg(test)]
 mod tests {
-    use super::restore_steps_succeeded;
+    use super::{restore_result, restore_steps_succeeded};
 
     #[test]
     fn restore_steps_require_all_command_results() {
         assert!(restore_steps_succeeded(true, true, true));
         assert!(!restore_steps_succeeded(true, false, true));
+    }
+
+    #[test]
+    fn optional_node_failures_do_not_invalidate_critical_restore() {
+        assert!(restore_result(true, true));
+        assert!(!restore_result(false, true));
     }
 }
 
@@ -32,6 +38,10 @@ fn conf(key: &str) -> Option<String> {
 
 fn restore_steps_succeeded(hal: bool, thermal: bool, mqsas: bool) -> bool {
     hal && thermal && mqsas
+}
+
+fn restore_result(critical_steps_succeeded: bool, _optional_operations_failed: bool) -> bool {
+    critical_steps_succeeded
 }
 
 fn main2(caps: &Caps, agghal: &str) -> bool {
@@ -107,7 +117,14 @@ pub fn run(caps: &Caps) -> bool {
 
     main1(caps, &zone);
 
-    let restored = services_restored && operation_failure_count() == failures_before;
+    let optional_operations_failed = operation_failure_count() > failures_before;
+    let restored = restore_result(services_restored, optional_operations_failed);
+    if optional_operations_failed {
+        log(
+            "WARNING",
+            "Balance Mode encountered optional node failures; continuing with critical restore result",
+        );
+    }
     if restored {
         log("SUCCESS", "Balance Mode execution completed");
     } else {

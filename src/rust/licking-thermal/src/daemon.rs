@@ -20,6 +20,7 @@ const PIDFILE: &str = "/data/adb/modules/LickingT/daemon.pid";
 const CHARGE_BACKUP: &str = "/data/adb/modules/LickingT/chargebackup.txt";
 const AGGHAL_STATE: &str = "/data/adb/modules/LickingT/CurrentAggHalState";
 const DEFAULT_GRACE_SECONDS: u64 = 30;
+const MAX_STARTUP_RESTORE_ATTEMPTS: usize = 3;
 
 fn conf_get(key: &str) -> String {
     let text = fs::read_to_string(CONF).unwrap_or_default();
@@ -41,6 +42,10 @@ fn command_line_is_lickt(command_line: &str) -> bool {
         .file_name()
         .map(|name| name == "LickT")
         .unwrap_or(false)
+}
+
+fn startup_restore_should_retry(restored: bool, attempt: usize) -> bool {
+    !restored && attempt < MAX_STARTUP_RESTORE_ATTEMPTS
 }
 
 fn is_lickt_process(pid: &str) -> bool {
@@ -549,7 +554,8 @@ mod tests {
     use super::{
         fast_charge_transition, parse_focused_packages, parse_visible_window_packages,
         command_line_is_lickt, select_visible_game, transition_kind, visible_packages_with_focus,
-        FastChargeTransition, Profile, Transition,
+        startup_restore_should_retry, FastChargeTransition, Profile, Transition,
+        MAX_STARTUP_RESTORE_ATTEMPTS,
     };
 
     #[test]
@@ -767,6 +773,13 @@ Window #2 Window{2 u0 com.game.alpha/.Main}
         assert!(command_line_is_lickt("/system/bin/LickT\0daemon\0"));
         assert!(!command_line_is_lickt("/system/bin/surfaceflinger\0/data/LickT\0"));
         assert!(!command_line_is_lickt("/system/bin/surfaceflinger\0"));
+    }
+
+    #[test]
+    fn startup_restore_stops_retrying_after_maximum_attempts() {
+        assert!(startup_restore_should_retry(false, 1));
+        assert!(!startup_restore_should_retry(false, MAX_STARTUP_RESTORE_ATTEMPTS));
+        assert!(!startup_restore_should_retry(true, 1));
     }
 }
 
@@ -1011,10 +1024,30 @@ pub fn run_daemon() {
     log("INFO", &format!("daemon: using chip {}", caps.describe()));
 
     log("INFO", "daemon: restoring thermal state before monitoring apps");
-    while !balance::run(&caps) {
-        log("ERROR", "daemon: startup thermal restore failed, retrying before monitoring");
-        set_tag("service");
-        sleep(5);
+    let mut startup_restored = false;
+    for attempt in 1..=MAX_STARTUP_RESTORE_ATTEMPTS {
+        let restored = balance::run(&caps);
+        if restored {
+            startup_restored = true;
+            break;
+        }
+        log(
+            "ERROR",
+            &format!(
+                "daemon: startup thermal restore failed (attempt {}/{})",
+                attempt, MAX_STARTUP_RESTORE_ATTEMPTS
+            ),
+        );
+        if startup_restore_should_retry(restored, attempt) {
+            set_tag("service");
+            sleep(5);
+        }
+    }
+    if !startup_restored {
+        log(
+            "WARNING",
+            "daemon: startup restore did not fully succeed; continuing to monitoring",
+        );
     }
     write_file(STATE_FILE, "NotHorny\n");
     update_description();
