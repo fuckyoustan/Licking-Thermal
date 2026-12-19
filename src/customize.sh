@@ -59,18 +59,26 @@ ui_print "======================================"
 ui_print " Scanning game installed..."
 sleep 0.3
 FILTER_FILE="$MODPATH/PornArchive/PornCategories.txt"
-FILTERED_PKGS="$(cmd package list packages --user 0 | grep -Eo "$(cat "$FILTER_FILE" 2>/dev/null)")"
-if [ -n "$FILTERED_PKGS" ]; then
+FILTER_PATTERN="$(cat "$FILTER_FILE" 2>/dev/null)"
+FILTERED_PKGS=""
+if [ -n "$FILTER_PATTERN" ]; then
+    FILTERED_PKGS="$(cmd package list packages --user 0 | grep -Eo "$FILTER_PATTERN")"
+fi
+GAME_PKGS="$(cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.GAME 2>/dev/null | sed -n 's#^[[:space:]]*\([^/[:space:]]\+\)/.*#\1#p' | sort -u)"
+if [ -z "$GAME_PKGS" ]; then
+    GAME_PKGS="$(cmd package query-activities --brief -a android.intent.action.MAIN --category android.intent.category.GAME 2>/dev/null | sed -n 's#^[[:space:]]*\([^/[:space:]]\+\)/.*#\1#p' | sort -u)"
+fi
+ALL_PKGS="$(printf '%s\n%s\n' "$(echo "$FILTERED_PKGS" | sed 's/^package://')" "$GAME_PKGS" | sed '/^[[:space:]]*$/d' | sort -u)"
+if [ -n "$ALL_PKGS" ]; then
     ui_print " game installed:"
-    echo "$FILTERED_PKGS" | while read -r line; do
-        pkg="${line#package:}"
+    echo "$ALL_PKGS" | while read -r pkg; do
         ui_print "  - $pkg"
     done
 else
     ui_print " No game detected"
     ui_print " Add game list manually in webui!"
 fi
-echo "$FILTERED_PKGS" | sed 's/package://g' > "$FILTER_FILE"
+printf '%s\n' "$ALL_PKGS" > "$FILTER_FILE"
 sleep 0.3
 ui_print ""
 ui_print "======================================"
