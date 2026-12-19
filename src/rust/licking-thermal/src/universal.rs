@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 use crate::util::*;
 
 const VIRTUAL_THERMAL: &str = "/sys/devices/virtual/thermal";
-const HAL_FALLBACK_MARKER: &str = "/data/adb/modules/LickingT/HalMountFallback";
+const HAL_MOUNT_MARKER: &str = "/data/adb/modules/LickingT/HalMountFallback";
 
 /// apply_policy / MILF & amature policy write: chmod 644 then echo (newline).
 pub fn zone_policy(policy: &str) {
@@ -370,15 +370,17 @@ pub fn hal_bind() {
         }
     }
     if mounted {
-        write_file(HAL_FALLBACK_MARKER, "1\n");
+        write_file(HAL_MOUNT_MARKER, "1\n");
+        log("SUCCESS", "hal_bind: done");
+    } else {
+        log("ERROR", "hal_bind: no thermal library mount succeeded");
     }
-    log("SUCCESS", "hal_bind: done");
 }
 
 /// EvaAngelina
 pub fn hal_umount() {
-    if !is_file(HAL_FALLBACK_MARKER) {
-        log("INFO", "hal_umount: mount fallback is not active, skip library scan");
+    if !is_file(HAL_MOUNT_MARKER) {
+        log("INFO", "hal_umount: mount state is not active, skip library scan");
         return;
     }
     let files = thermal_libs();
@@ -389,13 +391,20 @@ pub fn hal_umount() {
     if files.is_empty() {
         log("INFO", "hal_umount: no thermal/throttl library file found");
     }
+    let mut all_unmounted = true;
     for file in files {
         if let Some(target) = file.to_str() {
-            run("umount", &[target]);
+            if !run("umount", &[target]) {
+                all_unmounted = false;
+            }
         }
     }
-    let _ = fs::remove_file(HAL_FALLBACK_MARKER);
-    log("SUCCESS", "hal_umount: done");
+    if all_unmounted {
+        let _ = fs::remove_file(HAL_MOUNT_MARKER);
+        log("SUCCESS", "hal_umount: done");
+    } else {
+        log("ERROR", "hal_umount: some thermal library mounts could not be removed");
+    }
 }
 
 /// KitanoMina

@@ -409,16 +409,16 @@ pub fn mali(mode: Mode, caps: &Caps, disable_thermal: bool) {
         return;
     }
     let perm = if disable_thermal { 0o000 } else { 0o644 };
-    let mut dirs: Vec<PathBuf> = fs::read_dir("/sys/devices")
-        .map(|rd| {
-            rd.flatten()
-                .filter(|e| {
-                    e.file_name().to_string_lossy().ends_with(".mali") && e.path().is_dir()
-                })
-                .map(|e| e.path())
-                .collect()
-        })
-        .unwrap_or_default();
+    let mut dirs = Vec::new();
+    collect_dirs(
+        "/sys/devices",
+        &|path: &Path| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().ends_with(".mali"))
+                .unwrap_or(false)
+        },
+        &mut dirs,
+    );
     dirs.sort();
     log(
         "INFO",
@@ -434,15 +434,23 @@ pub fn mali(mode: Mode, caps: &Caps, disable_thermal: bool) {
     }
 
     for dir in dirs {
-        set_mode(dir.join("tmu"), perm);
+        let tmu = dir.join("tmu");
+        if tmu.is_file() {
+            set_mode(tmu, perm);
+        }
         if let Ok(rd) = fs::read_dir(&dir) {
             for entry in rd.flatten() {
-                if entry.file_name().to_string_lossy().starts_with("throttling") {
+                if entry.file_name().to_string_lossy().starts_with("throttling")
+                    && entry.path().is_file()
+                {
                     set_mode(entry.path(), perm);
                 }
             }
         }
-        set_mode(dir.join("tripping"), perm);
+        let tripping = dir.join("tripping");
+        if tripping.is_file() {
+            set_mode(tripping, perm);
+        }
     }
     log("SUCCESS", "mali: done");
 }

@@ -59,16 +59,15 @@ ui_print "======================================"
 ui_print " Scanning game installed..."
 sleep 0.3
 FILTER_FILE="$MODPATH/PornArchive/PornCategories.txt"
-FILTER_PATTERN="$(cat "$FILTER_FILE" 2>/dev/null)"
 FILTERED_PKGS=""
-if [ -n "$FILTER_PATTERN" ]; then
-    FILTERED_PKGS="$(cmd package list packages --user 0 | grep -Eo "$FILTER_PATTERN")"
+if [ -s "$FILTER_FILE" ]; then
+    FILTERED_PKGS="$(cmd package list packages --user 0 | sed 's/^package://' | grep -Fxf "$FILTER_FILE")"
 fi
 GAME_PKGS="$(cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.GAME 2>/dev/null | sed -n 's#^[[:space:]]*\([^/[:space:]]\+\)/.*#\1#p' | sort -u)"
 if [ -z "$GAME_PKGS" ]; then
     GAME_PKGS="$(cmd package query-activities --brief -a android.intent.action.MAIN --category android.intent.category.GAME 2>/dev/null | sed -n 's#^[[:space:]]*\([^/[:space:]]\+\)/.*#\1#p' | sort -u)"
 fi
-ALL_PKGS="$(printf '%s\n%s\n' "$(echo "$FILTERED_PKGS" | sed 's/^package://')" "$GAME_PKGS" | sed '/^[[:space:]]*$/d' | sort -u)"
+ALL_PKGS="$(printf '%s\n%s\n' "$FILTERED_PKGS" "$GAME_PKGS" | sed '/^[[:space:]]*$/d' | sort -u)"
 if [ -n "$ALL_PKGS" ]; then
     ui_print " game installed:"
     echo "$ALL_PKGS" | while read -r pkg; do
@@ -92,6 +91,9 @@ esac
 ui_print " Architecture : $ARCH"
 BIN_PATH="$MODPATH/system/bin/$BIN_NAME"
 BIN_SHA="$BIN_PATH.sha256"
+if [ ! -f "$BIN_PATH" ]; then
+    abort "! Binary not found: $BIN_NAME"
+fi
 if [ -f "$BIN_SHA" ]; then
     EXPECTED="$(awk '{print $1}' "$BIN_SHA")"
     ACTUAL="$(sha256sum "$BIN_PATH" | awk '{print $1}')"
@@ -105,10 +107,10 @@ if [ -f "$BIN_SHA" ]; then
 else
     ui_print " SHA256       : not present, skipped"
 fi
-mv -f "$BIN_PATH" "$MODPATH/system/bin/LickT"
+mv -f "$BIN_PATH" "$MODPATH/system/bin/LickT" || abort "! Failed to install $BIN_NAME"
 rm -f "$MODPATH/system/bin/LickT-arm" "$MODPATH/system/bin/LickT-arm64" \
       "$MODPATH/system/bin/LickT-arm.sha256" "$MODPATH/system/bin/LickT-arm64.sha256"
-set_perm "$MODPATH/system/bin/LickT" 0 0 0755
+set_perm "$MODPATH/system/bin/LickT" 0 0 0755 || abort "! Failed to set binary permissions"
 ui_print " Installed    : /system/bin/LickT"
 sleep 0.3
 ui_print ""

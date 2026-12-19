@@ -63,10 +63,11 @@ fn main1(caps: &Caps, zone: &str) {
     log("SUCCESS", "main1: restore steps completed");
 }
 
-pub fn run(caps: &Caps) {
+pub fn run(caps: &Caps) -> bool {
     set_tag("balance");
     log("INFO", "Executing Balance Mode");
     log("INFO", &format!("Chip: {}", caps.describe()));
+    let failures_before = operation_failure_count();
 
     let mut zone = conf("ZONE").unwrap_or_default();
     log("INFO", &format!("thermal.conf ZONE='{}'", zone));
@@ -84,5 +85,11 @@ pub fn run(caps: &Caps) {
 
     main1(caps, &zone);
 
-    log("SUCCESS", "Balance Mode execution completed");
+    let restored = operation_failure_count() == failures_before;
+    if restored {
+        log("SUCCESS", "Balance Mode execution completed");
+    } else {
+        log("ERROR", "Balance Mode restore had failed operation(s)");
+    }
+    restored
 }

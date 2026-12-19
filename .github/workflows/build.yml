@@ -90,7 +90,7 @@ jobs:
           ls -lh "$GITHUB_WORKSPACE/LickingT.zip"
 
       - name: Send to Telegram
-        if: env.TG_TOKEN != ''
+        if: env.TG_TOKEN != '' && env.TG_CHAT != ''
         shell: bash
         env:
           KIND: ${{ steps.kind.outputs.kind }}

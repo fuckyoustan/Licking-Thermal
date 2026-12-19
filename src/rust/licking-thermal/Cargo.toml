@@ -1,6 +1,6 @@
 [package]
 name = "licking-thermal"
-version = "15.1.0"
+version = "16.0.0"
 edition = "2021"
 description = "Licking Thermal - unified thermal control daemon"
 license = "GPL-3.0"

@@ -4,6 +4,7 @@ use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -12,6 +13,15 @@ pub const MODPATH: &str = "/data/adb/modules/LickingT";
 pub const LOG_FILE: &str = "/data/adb/modules/LickingT/LickT.log";
 
 static CURRENT_TAG: OnceLock<Mutex<String>> = OnceLock::new();
+static OPERATION_FAILURES: AtomicUsize = AtomicUsize::new(0);
+
+fn record_operation_failure() {
+    OPERATION_FAILURES.fetch_add(1, Ordering::Relaxed);
+}
+
+pub fn operation_failure_count() -> usize {
+    OPERATION_FAILURES.load(Ordering::Relaxed)
+}
 
 fn tag_cell() -> &'static Mutex<String> {
     CURRENT_TAG.get_or_init(|| Mutex::new("service".to_string()))
@@ -125,10 +135,13 @@ pub fn set_mode<P: AsRef<Path>>(p: P, mode: u32) {
     let path = p.as_ref();
     match fs::set_permissions(path, fs::Permissions::from_mode(mode)) {
         Ok(_) => log("INFO", &format!("chmod {:o} {}", mode, path.display())),
-        Err(e) => log(
-            "ERROR",
-            &format!("chmod {:o} {} failed: {}", mode, path.display(), e),
-        ),
+        Err(e) => {
+            record_operation_failure();
+            log(
+                "ERROR",
+                &format!("chmod {:o} {} failed: {}", mode, path.display(), e),
+            )
+        }
     }
 }
 
@@ -141,6 +154,7 @@ pub fn chmod_bulk(files: &[PathBuf], mode: u32) {
         match fs::set_permissions(file, fs::Permissions::from_mode(mode)) {
             Ok(_) => ok += 1,
             Err(e) => {
+                record_operation_failure();
                 failed += 1;
                 last_error = e.to_string();
                 if failed <= 5 {
@@ -203,10 +217,13 @@ pub fn put<P: AsRef<Path>>(p: P, val: &str) {
     }
     match fs::write(path, val) {
         Ok(_) => log("INFO", &format!("write {} = '{}'", path.display(), val)),
-        Err(e) => log(
-            "ERROR",
-            &format!("write {} = '{}' failed: {}", path.display(), val, e),
-        ),
+        Err(e) => {
+            record_operation_failure();
+            log(
+                "ERROR",
+                &format!("write {} = '{}' failed: {}", path.display(), val, e),
+            )
+        }
     }
 }
 
@@ -222,10 +239,13 @@ pub fn echo<P: AsRef<Path>>(p: P, val: &str) {
     }
     match fs::write(path, format!("{}\n", val)) {
         Ok(_) => log("INFO", &format!("echo {} = '{}'", path.display(), val)),
-        Err(e) => log(
-            "ERROR",
-            &format!("echo {} = '{}' failed: {}", path.display(), val, e),
-        ),
+        Err(e) => {
+            record_operation_failure();
+            log(
+                "ERROR",
+                &format!("echo {} = '{}' failed: {}", path.display(), val, e),
+            )
+        }
     }
 }
 
@@ -242,10 +262,13 @@ pub fn put644<P: AsRef<Path>>(p: P, val: &str) {
     set_mode(path, 0o644);
     match fs::write(path, val) {
         Ok(_) => log("INFO", &format!("write {} = '{}'", path.display(), val)),
-        Err(e) => log(
-            "ERROR",
-            &format!("write {} = '{}' failed: {}", path.display(), val, e),
-        ),
+        Err(e) => {
+            record_operation_failure();
+            log(
+                "ERROR",
+                &format!("write {} = '{}' failed: {}", path.display(), val, e),
+            )
+        }
     }
 }
 
@@ -261,10 +284,13 @@ pub fn put444<P: AsRef<Path>>(p: P, val: &str) {
     }
     match fs::write(path, val) {
         Ok(_) => log("INFO", &format!("write {} = '{}'", path.display(), val)),
-        Err(e) => log(
-            "ERROR",
-            &format!("write {} = '{}' failed: {}", path.display(), val, e),
-        ),
+        Err(e) => {
+            record_operation_failure();
+            log(
+                "ERROR",
+                &format!("write {} = '{}' failed: {}", path.display(), val, e),
+            )
+        }
     }
     set_mode(path, 0o444);
 }
@@ -283,10 +309,13 @@ pub fn write_file<P: AsRef<Path>>(p: P, content: impl AsRef<[u8]>) {
                 bytes.len()
             ),
         ),
-        Err(e) => log(
-            "ERROR",
-            &format!("writefile {} failed: {}", path.display(), e),
-        ),
+        Err(e) => {
+            record_operation_failure();
+            log(
+                "ERROR",
+                &format!("writefile {} failed: {}", path.display(), e),
+            )
+        }
     }
 }
 
@@ -352,6 +381,38 @@ pub fn collect_files<F: Fn(&Path) -> bool>(root: &str, pred: &F, out: &mut Vec<P
         }
     }
     walk(root_path, pred, out);
+}
+
+/// Recursively collect directories below `root` that match `pred`.
+pub fn collect_dirs<F: Fn(&Path) -> bool>(root: &str, pred: &F, out: &mut Vec<PathBuf>) {
+    let root_path = Path::new(root);
+    if let Ok(md) = fs::symlink_metadata(root_path) {
+        if md.file_type().is_symlink() {
+            return;
+        }
+    }
+    walk_dirs(root_path, pred, out);
+}
+
+fn walk_dirs<F: Fn(&Path) -> bool>(dir: &Path, pred: &F, out: &mut Vec<PathBuf>) {
+    let rd = match fs::read_dir(dir) {
+        Ok(r) => r,
+        Err(_) => return,
+    };
+    for entry in rd.flatten() {
+        let ft = match entry.file_type() {
+            Ok(t) => t,
+            Err(_) => continue,
+        };
+        if !ft.is_dir() {
+            continue;
+        }
+        let path = entry.path();
+        if pred(&path) {
+            out.push(path.clone());
+        }
+        walk_dirs(&path, pred, out);
+    }
 }
 
 fn walk<F: Fn(&Path) -> bool>(dir: &Path, pred: &F, out: &mut Vec<PathBuf>) {

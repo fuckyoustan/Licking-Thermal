@@ -18,7 +18,6 @@ const PORN_CATEGORIES: &str = "/data/adb/modules/LickingT/PornArchive/PornCatego
 const MODULE_PROP: &str = "/data/adb/modules/LickingT/module.prop";
 const PIDFILE: &str = "/data/adb/modules/LickingT/daemon.pid";
 const CHARGE_BACKUP: &str = "/data/adb/modules/LickingT/chargebackup.txt";
-const HAL_STATE: &str = "/data/adb/modules/LickingT/CurrentHalState";
 const AGGHAL_STATE: &str = "/data/adb/modules/LickingT/CurrentAggHalState";
 const DEFAULT_GRACE_SECONDS: u64 = 30;
 
@@ -34,6 +33,21 @@ fn conf_get(key: &str) -> String {
         }
     }
     String::new()
+}
+
+fn command_line_is_lickt(command_line: &str) -> bool {
+    let executable = command_line.split('\0').next().unwrap_or("").trim();
+    Path::new(executable)
+        .file_name()
+        .map(|name| name == "LickT")
+        .unwrap_or(false)
+}
+
+fn is_lickt_process(pid: &str) -> bool {
+    if pid.is_empty() || !pid.chars().all(|c| c.is_ascii_digit()) {
+        return false;
+    }
+    command_line_is_lickt(&read_raw(format!("/proc/{}/cmdline", pid)))
 }
 
 fn notify(title: &str, msg: &str) {
@@ -487,6 +501,36 @@ enum Transition {
     RestoreToNormal,
 }
 
+#[derive(Debug, Eq, PartialEq)]
+enum FastChargeTransition {
+    None,
+    Enable,
+    Disable,
+}
+
+fn fast_charge_transition(
+    mode: &str,
+    charging: bool,
+    active: bool,
+    recovery_pending: bool,
+) -> FastChargeTransition {
+    if recovery_pending {
+        return FastChargeTransition::Disable;
+    }
+    if mode != "auto" {
+        return if active {
+            FastChargeTransition::Disable
+        } else {
+            FastChargeTransition::None
+        };
+    }
+    match (charging, active) {
+        (true, false) => FastChargeTransition::Enable,
+        (false, true) => FastChargeTransition::Disable,
+        _ => FastChargeTransition::None,
+    }
+}
+
 fn transition_kind(
     current: Option<&Profile>,
     target: Option<&Profile>,
@@ -503,8 +547,9 @@ fn transition_kind(
 #[cfg(test)]
 mod tests {
     use super::{
-        parse_focused_packages, parse_visible_window_packages, select_visible_game,
-        transition_kind, visible_packages_with_focus, Profile, Transition,
+        fast_charge_transition, parse_focused_packages, parse_visible_window_packages,
+        command_line_is_lickt, select_visible_game, transition_kind, visible_packages_with_focus,
+        FastChargeTransition, Profile, Transition,
     };
 
     #[test]
@@ -692,54 +737,129 @@ Window #2 Window{2 u0 com.game.alpha/.Main}
     fn unchanged_normal_state_has_no_transition() {
         assert_eq!(transition_kind(None, None, false), Transition::None);
     }
+
+    #[test]
+    fn static_mode_disables_fast_charge_left_active_by_auto_mode() {
+        assert_eq!(
+            fast_charge_transition("static", true, true, false),
+            FastChargeTransition::Disable
+        );
+    }
+
+    #[test]
+    fn active_fast_charge_backup_does_not_trigger_restore_in_auto_mode() {
+        assert_eq!(
+            fast_charge_transition("auto", true, true, false),
+            FastChargeTransition::None
+        );
+    }
+
+    #[test]
+    fn failed_restore_requests_retry_even_while_charging() {
+        assert_eq!(
+            fast_charge_transition("auto", true, true, true),
+            FastChargeTransition::Disable
+        );
+    }
+
+    #[test]
+    fn pid_identity_accepts_only_lickt_command_lines() {
+        assert!(command_line_is_lickt("/system/bin/LickT\0daemon\0"));
+        assert!(!command_line_is_lickt("/system/bin/surfaceflinger\0/data/LickT\0"));
+        assert!(!command_line_is_lickt("/system/bin/surfaceflinger\0"));
+    }
 }
 
 fn power_supply_patterns(names: &[&str]) -> Vec<PathBuf> {
-    crate::ops::power_supply_dirs()
-        .into_iter()
-        .filter(|dir| names.iter().any(|name| dir.join(name).is_file()))
-        .collect()
+    let mut nodes = Vec::new();
+    for dir in crate::ops::power_supply_dirs() {
+        for name in names {
+            let node = dir.join(name);
+            if node.is_file() {
+                nodes.push(node);
+            }
+        }
+    }
+    dedupe(nodes)
 }
 
-fn apply_and_backup(backup: &Path, target: &str, nodes: &[PathBuf]) {
+fn apply_and_backup(backup: &Path, target: &str, nodes: &[PathBuf]) -> bool {
     for node in nodes {
-        let orig = read_raw(node).trim_end_matches(['\n', '\r']).to_string();
-        if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(backup) {
-            let _ = writeln!(f, "{}|{}", node.display(), orig);
+        let orig = match fs::read_to_string(node) {
+            Ok(value) => value.trim_end_matches(['\n', '\r']).to_string(),
+            Err(error) => {
+                log(
+                    "ERROR",
+                    &format!("fast charge: cannot back up {}: {}", node.display(), error),
+                );
+                return false;
+            }
+        };
+        let mut file = match OpenOptions::new().create(true).append(true).open(backup) {
+            Ok(file) => file,
+            Err(error) => {
+                log(
+                    "ERROR",
+                    &format!("fast charge: cannot open backup {}: {}", backup.display(), error),
+                );
+                return false;
+            }
+        };
+        if let Err(error) = writeln!(file, "{}|{}", node.display(), orig) {
+            log(
+                "ERROR",
+                &format!("fast charge: cannot write backup {}: {}", backup.display(), error),
+            );
+            return false;
         }
         set_mode(node, 0o666);
         echo(node, target);
     }
+    true
 }
 
-fn restore_backup() {
-    let text = read_raw(CHARGE_BACKUP);
+fn restore_backup() -> bool {
+    let failures_before = operation_failure_count();
+    let Ok(text) = fs::read_to_string(CHARGE_BACKUP) else {
+        log("ERROR", "fast charge: backup file is missing, cannot restore");
+        return false;
+    };
+    let mut restored = true;
     for line in text.lines() {
         let line = line.trim();
         if line.is_empty() {
             continue;
         }
         if let Some((node, val)) = line.split_once('|') {
-            if val.is_empty() {
-                continue;
-            }
             let path = Path::new(node);
             set_mode(path, 0o666);
-            echo(path, val);
+            if let Err(error) = fs::write(path, val) {
+                log(
+                    "ERROR",
+                    &format!("fast charge: restore {} failed: {}", path.display(), error),
+                );
+                restored = false;
+            }
             set_mode(path, 0o664);
         }
     }
-    if fs::remove_file(CHARGE_BACKUP).is_ok() {
-        log("INFO", "fast charge: backup file removed");
+    restored = restored && operation_failure_count() == failures_before;
+    if restored {
+        if fs::remove_file(CHARGE_BACKUP).is_ok() {
+            log("INFO", "fast charge: backup file removed");
+        }
+    } else {
+        log("ERROR", "fast charge: backup retained for retry");
     }
+    restored
 }
 
-fn fast_charge_on(limit_charge: &[PathBuf]) {
+fn fast_charge_on(limit_charge: &[PathBuf]) -> bool {
     log("INFO", "fast charge: enabling");
+    let failures_before = operation_failure_count();
     let current = power_supply_patterns(&[
         "constant_charge_current_max",
         "input_current_limit",
-        "charge_control_limit",
         "current_max",
     ]);
     let voltage = power_supply_patterns(&["input_voltage_limit", "voltage_max"]);
@@ -755,26 +875,38 @@ fn fast_charge_on(limit_charge: &[PathBuf]) {
             temperature.len()
         ),
     );
-    write_file(CHARGE_BACKUP, "");
-    apply_and_backup(Path::new(CHARGE_BACKUP), "5750000", &current);
-    apply_and_backup(Path::new(CHARGE_BACKUP), "12500000", &voltage);
-    apply_and_backup(Path::new(CHARGE_BACKUP), "100", &siop);
-    apply_and_backup(Path::new(CHARGE_BACKUP), "570", &temperature);
-    for node in limit_charge {
-        put(node, "0");
+    if let Err(error) = fs::write(CHARGE_BACKUP, []) {
+        log(
+            "ERROR",
+            &format!("fast charge: cannot create backup {}: {}", CHARGE_BACKUP, error),
+        );
+        return false;
+    }
+    let backed_up = apply_and_backup(Path::new(CHARGE_BACKUP), "5750000", &current)
+        && apply_and_backup(Path::new(CHARGE_BACKUP), "12500000", &voltage)
+        && apply_and_backup(Path::new(CHARGE_BACKUP), "100", &siop)
+        && apply_and_backup(Path::new(CHARGE_BACKUP), "570", &temperature)
+        && apply_and_backup(Path::new(CHARGE_BACKUP), "0", limit_charge)
+        && operation_failure_count() == failures_before;
+    if !backed_up {
+        log("ERROR", "fast charge: backup failed, restoring partial changes");
+        let _ = restore_backup();
+        return false;
     }
     universal::fast_charge_scan("1");
     log("SUCCESS", "fast charge: enabled");
+    true
 }
 
-fn fast_charge_off(limit_charge: &[PathBuf]) {
+fn fast_charge_off() -> bool {
     log("INFO", "fast charge: disabling, restoring backup");
-    restore_backup();
-    for node in limit_charge {
-        put(node, "1");
+    if !restore_backup() {
+        log("ERROR", "fast charge: restore incomplete, keeping fast charge nodes unchanged");
+        return false;
     }
     universal::fast_charge_scan("0");
     log("SUCCESS", "fast charge: disabled");
+    true
 }
 
 fn charge_control_limit_nodes() -> Vec<PathBuf> {
@@ -792,13 +924,20 @@ pub fn run_daemon() {
     if is_file(PIDFILE) {
         let old = read_trim(PIDFILE);
         if !old.is_empty() && old != mypid && is_alive(&old) {
-            log("INFO", &format!("daemon: killing old instance (PID {})", old));
-            run("kill", &["-9", &old]);
+            if is_lickt_process(&old) {
+                log("INFO", &format!("daemon: killing old instance (PID {})", old));
+                run("kill", &["-9", &old]);
+            } else {
+                log(
+                    "WARNING",
+                    &format!("daemon: stale PID {} belongs to another process, not killing", old),
+                );
+            }
         }
     }
     write_file(PIDFILE, format!("{}\n", mypid));
 
-    while run_out("getprop", &["sys.boot_completed"]).trim().is_empty() {
+    while run_out("getprop", &["sys.boot_completed"]).trim() != "1" {
         log("INFO", "daemon: waiting for boot completion");
         sleep(7);
     }
@@ -834,8 +973,6 @@ pub fn run_daemon() {
     }
 
     log("INFO", &format!("daemon: started (PID {})", mypid));
-    write_file(STATE_FILE, "NotHorny\n");
-
     universal::block_queue();
 
     let global_policy = read_trim(ZPOLICY);
@@ -865,12 +1002,34 @@ pub fn run_daemon() {
     let caps = chip::detect();
     log("INFO", &format!("daemon: using chip {}", caps.describe()));
 
+    log("INFO", "daemon: restoring thermal state before monitoring apps");
+    if !balance::run(&caps) {
+        log("ERROR", "daemon: startup thermal restore reported failed operations");
+    }
+    write_file(STATE_FILE, "NotHorny\n");
+    update_description();
+    set_tag("service");
+
     log("INFO", "daemon: initial sleep 10");
     sleep(10);
 
     let mut thermal_disabled = false;
     let mut current_profile: Option<Profile> = None;
     let mut grace_until: Option<Instant> = None;
+    static FAST_CHARGE_STATE: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+    static FAST_CHARGE_RECOVERY: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+
+    if is_file(CHARGE_BACKUP) {
+        log("WARNING", "daemon: found fast charge backup from a previous run, restoring it");
+        if fast_charge_off() {
+            FAST_CHARGE_STATE.store(false, std::sync::atomic::Ordering::Relaxed);
+        } else {
+            FAST_CHARGE_STATE.store(true, std::sync::atomic::Ordering::Relaxed);
+            FAST_CHARGE_RECOVERY.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
 
     set_tag("service");
     loop {
@@ -976,28 +1135,45 @@ pub fn run_daemon() {
             ),
         );
 
-        if mode == "auto" {
-            let charging = charge == "1" && battery_status == "Charging";
-            static FAST_CHARGE_STATE: std::sync::atomic::AtomicBool =
-                std::sync::atomic::AtomicBool::new(false);
-            let was_charging = FAST_CHARGE_STATE.load(std::sync::atomic::Ordering::Relaxed);
-            if charging && !was_charging {
-                fast_charge_on(&limit_charge);
-                notify(
-                    "Fast Charge",
-                    "⚡ Fast Charge Enabled: turn off temp for better current",
-                );
-                log("SUCCESS", "Fast Charge Enabled");
-                FAST_CHARGE_STATE.store(true, std::sync::atomic::Ordering::Relaxed);
-            } else if !charging && was_charging {
-                fast_charge_off(&limit_charge);
-                notify(
-                    "Fast Charge",
-                    "🔋 Fast Charge Disabled: Restoring normal thermal state.",
-                );
-                log("SUCCESS", "Fast Charge Disabled");
-                FAST_CHARGE_STATE.store(false, std::sync::atomic::Ordering::Relaxed);
+        let charging = charge == "1" && battery_status == "Charging";
+        let was_charging = FAST_CHARGE_STATE.load(std::sync::atomic::Ordering::Relaxed);
+        let recovery_pending = FAST_CHARGE_RECOVERY.load(std::sync::atomic::Ordering::Relaxed);
+        match fast_charge_transition(
+            &mode,
+            charging,
+            was_charging,
+            recovery_pending,
+        ) {
+            FastChargeTransition::Enable => {
+                if fast_charge_on(&limit_charge) {
+                    notify(
+                        "Fast Charge",
+                        "⚡ Fast Charge Enabled: turn off temp for better current",
+                    );
+                    log("SUCCESS", "Fast Charge Enabled");
+                    FAST_CHARGE_STATE.store(true, std::sync::atomic::Ordering::Relaxed);
+                    FAST_CHARGE_RECOVERY.store(false, std::sync::atomic::Ordering::Relaxed);
+                } else if is_file(CHARGE_BACKUP) {
+                    FAST_CHARGE_STATE.store(true, std::sync::atomic::Ordering::Relaxed);
+                    FAST_CHARGE_RECOVERY.store(true, std::sync::atomic::Ordering::Relaxed);
+                } else {
+                    FAST_CHARGE_STATE.store(false, std::sync::atomic::Ordering::Relaxed);
+                }
             }
+            FastChargeTransition::Disable => {
+                if fast_charge_off() {
+                    notify(
+                        "Fast Charge",
+                        "🔋 Fast Charge Disabled: Restoring normal thermal state.",
+                    );
+                    log("SUCCESS", "Fast Charge Disabled");
+                    FAST_CHARGE_STATE.store(false, std::sync::atomic::Ordering::Relaxed);
+                    FAST_CHARGE_RECOVERY.store(false, std::sync::atomic::Ordering::Relaxed);
+                } else {
+                    FAST_CHARGE_RECOVERY.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+            FastChargeTransition::None => {}
         }
 
         let transition = transition_kind(
@@ -1008,16 +1184,20 @@ pub fn run_daemon() {
 
         if matches!(transition, Transition::RestoreToNormal | Transition::SwitchProfile) {
             log("INFO", "transition: restoring current profile before changing target");
+            if !balance::run(&caps) {
+                log("ERROR", "transition: restore failed, retrying before applying target");
+                set_tag("service");
+                sleep(5);
+                continue;
+            }
             write_file(STATE_FILE, "NotHorny");
             update_description();
-            balance::run(&caps);
             set_tag("service");
             if transition == Transition::RestoreToNormal {
                 notify("Thermal", "😴 Normal mode Apply");
             }
             thermal_disabled = false;
             current_profile = None;
-            let _ = fs::remove_file(HAL_STATE);
             let _ = fs::remove_file(AGGHAL_STATE);
         }
 
@@ -1035,7 +1215,6 @@ pub fn run_daemon() {
             write_file(STATE_FILE, "Horny");
             update_description();
             universal::zone_policy(&profile.policy);
-            write_file(HAL_STATE, format!("{}\n", profile.hal));
             write_file(AGGHAL_STATE, format!("{}\n", profile.agghal));
             if profile.hal == "1" {
                 aggressive::run(&caps, &profile.policy, &profile.zone);

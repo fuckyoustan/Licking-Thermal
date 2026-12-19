@@ -1,6 +1,7 @@
 use std::fs;
+use std::path::Path;
 
-use crate::util::{exists, is_dir, log, run_out};
+use crate::util::{collect_dirs, exists, is_dir, log, run_out};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Soc {
@@ -147,17 +148,22 @@ fn fallback_soc() -> Soc {
 
 fn has_mali() -> bool {
     let mut found: Vec<String> = Vec::new();
-    if let Ok(rd) = fs::read_dir("/sys/devices") {
-        for entry in rd.flatten() {
-            let name = entry.file_name().to_string_lossy().to_string();
-            if name.ends_with(".mali") && entry.path().is_dir() {
-                found.push(name);
-            }
-        }
+    let mut dirs = Vec::new();
+    collect_dirs(
+        "/sys/devices",
+        &|path: &Path| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().ends_with(".mali"))
+                .unwrap_or(false)
+        },
+        &mut dirs,
+    );
+    for path in dirs {
+        found.push(path.display().to_string());
     }
     found.sort();
     if found.is_empty() {
-        log("INFO", "chip detect: mali=false (no /sys/devices/*.mali directory)");
+        log("INFO", "chip detect: mali=false (no nested /sys/devices/*.mali directory)");
         false
     } else {
         log(
