@@ -83,9 +83,6 @@ impl Profile {
         }
     }
 
-    fn needs_restore_before(&self, next: &Self) -> bool {
-        self != next
-    }
 }
 
 fn push_unique(packages: &mut Vec<String>, package: String) {
@@ -482,11 +479,32 @@ fn update_description() {
     }
 }
 
+#[derive(Debug, Eq, PartialEq)]
+enum Transition {
+    None,
+    Apply,
+    SwitchProfile,
+    RestoreToNormal,
+}
+
+fn transition_kind(
+    current: Option<&Profile>,
+    target: Option<&Profile>,
+    thermal_disabled: bool,
+) -> Transition {
+    match (current, target, thermal_disabled) {
+        (Some(_), None, true) => Transition::RestoreToNormal,
+        (Some(current), Some(next), true) if current != next => Transition::SwitchProfile,
+        (_, Some(_), false) | (None, Some(_), true) => Transition::Apply,
+        _ => Transition::None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         parse_focused_packages, parse_visible_window_packages, select_visible_game,
-        visible_packages_with_focus, Profile,
+        transition_kind, visible_packages_with_focus, Profile, Transition,
     };
 
     #[test]
@@ -638,13 +656,41 @@ Window #2 Window{2 u0 com.game.alpha/.Main}
     }
 
     #[test]
-    fn profile_change_requires_restore_before_apply() {
+    fn changed_profile_is_not_treated_as_unchanged() {
         let alpha = Profile::new("com.game.alpha", "1", "stepwise", "0", "1");
-        let same_alpha = alpha.clone();
         let beta = Profile::new("com.game.beta", "0", "stepwise", "1", "0");
 
-        assert!(!alpha.needs_restore_before(&same_alpha));
-        assert!(alpha.needs_restore_before(&beta));
+        assert_eq!(transition_kind(Some(&alpha), Some(&alpha), true), Transition::None);
+        assert_eq!(
+            transition_kind(Some(&alpha), Some(&beta), true),
+            Transition::SwitchProfile
+        );
+    }
+
+    #[test]
+    fn game_exit_is_classified_as_restore_to_normal() {
+        let alpha = Profile::new("com.game.alpha", "1", "stepwise", "0", "1");
+
+        assert_eq!(
+            transition_kind(Some(&alpha), None, true),
+            Transition::RestoreToNormal
+        );
+    }
+
+    #[test]
+    fn changed_game_profile_is_classified_as_switch_profile() {
+        let alpha = Profile::new("com.game.alpha", "1", "stepwise", "0", "1");
+        let beta = Profile::new("com.game.beta", "0", "stepwise", "1", "0");
+
+        assert_eq!(
+            transition_kind(Some(&alpha), Some(&beta), true),
+            Transition::SwitchProfile
+        );
+    }
+
+    #[test]
+    fn unchanged_normal_state_has_no_transition() {
+        assert_eq!(transition_kind(None, None, false), Transition::None);
     }
 }
 
@@ -954,24 +1000,28 @@ pub fn run_daemon() {
             }
         }
 
-        let profile_changed = match (&current_profile, &target_profile) {
-            (Some(current), Some(next)) => current.needs_restore_before(next),
-            (None, None) => false,
-            _ => true,
-        };
+        let transition = transition_kind(
+            current_profile.as_ref(),
+            target_profile.as_ref(),
+            thermal_disabled,
+        );
 
-        if profile_changed && thermal_disabled {
+        if matches!(transition, Transition::RestoreToNormal | Transition::SwitchProfile) {
             log("INFO", "transition: restoring current profile before changing target");
             write_file(STATE_FILE, "NotHorny");
+            update_description();
             balance::run(&caps);
             set_tag("service");
+            if transition == Transition::RestoreToNormal {
+                notify("Thermal", "😴 Normal mode Apply");
+            }
             thermal_disabled = false;
             current_profile = None;
             let _ = fs::remove_file(HAL_STATE);
             let _ = fs::remove_file(AGGHAL_STATE);
         }
 
-        if target_horny && profile_changed {
+        if target_horny && matches!(transition, Transition::Apply | Transition::SwitchProfile) {
             let profile = target_profile
                 .as_ref()
                 .expect("target_horny implies a target profile");
@@ -983,6 +1033,7 @@ pub fn run_daemon() {
                 ),
             );
             write_file(STATE_FILE, "Horny");
+            update_description();
             universal::zone_policy(&profile.policy);
             write_file(HAL_STATE, format!("{}\n", profile.hal));
             write_file(AGGHAL_STATE, format!("{}\n", profile.agghal));
@@ -999,19 +1050,6 @@ pub fn run_daemon() {
             }
             thermal_disabled = true;
             current_profile = Some(profile.clone());
-        }
-
-        if !target_horny && thermal_disabled {
-            log("INFO", "transition: applying normal mode");
-            write_file(STATE_FILE, "NotHorny");
-            balance::run(&caps);
-            set_tag("service");
-            notify("Thermal", "😴 Normal mode Apply");
-            log("SUCCESS", "Normal mode applied");
-            thermal_disabled = false;
-            current_profile = None;
-            let _ = fs::remove_file(HAL_STATE);
-            let _ = fs::remove_file(AGGHAL_STATE);
         }
 
         update_description();
