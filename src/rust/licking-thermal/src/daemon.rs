@@ -825,8 +825,6 @@ pub fn run_daemon() {
     let mut thermal_disabled = false;
     let mut current_profile: Option<Profile> = None;
     let mut grace_until: Option<Instant> = None;
-    let mut fallback_mounted = false;
-    let mut thermal_guard_baseline: Option<Vec<(String, String)>> = None;
 
     set_tag("service");
     loop {
@@ -971,8 +969,6 @@ pub fn run_daemon() {
             current_profile = None;
             let _ = fs::remove_file(HAL_STATE);
             let _ = fs::remove_file(AGGHAL_STATE);
-            fallback_mounted = false;
-            thermal_guard_baseline = None;
         }
 
         if target_horny && profile_changed {
@@ -1003,11 +999,6 @@ pub fn run_daemon() {
             }
             thermal_disabled = true;
             current_profile = Some(profile.clone());
-            thermal_guard_baseline = if profile.hal == "1" && profile.agghal == "1" {
-                Some(universal::thermal_guard_snapshot())
-            } else {
-                None
-            };
         }
 
         if !target_horny && thermal_disabled {
@@ -1021,32 +1012,10 @@ pub fn run_daemon() {
             current_profile = None;
             let _ = fs::remove_file(HAL_STATE);
             let _ = fs::remove_file(AGGHAL_STATE);
-            fallback_mounted = false;
-            thermal_guard_baseline = None;
         }
 
         update_description();
-        log("INFO", "sleep 5 with thermal watchdog");
-        for _ in 0..5 {
-            sleep(1);
-            if thermal_disabled
-                && current_profile
-                    .as_ref()
-                    .map(|profile| profile.hal == "1" && profile.agghal == "1")
-                    .unwrap_or(false)
-                && thermal_guard_baseline
-                    .as_mut()
-                    .map(|baseline| universal::thermal_guard_watchdog(baseline))
-                    .unwrap_or(false)
-                && !fallback_mounted
-            {
-                log(
-                    "WARNING",
-                    "thermal guard: HAL restarted during watchdog window; enabling mount fallback",
-                );
-                universal::hal_bind();
-                fallback_mounted = universal::hal_fallback_active();
-            }
-        }
+        log("INFO", "sleep 5");
+        sleep(5);
     }
 }

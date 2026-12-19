@@ -47,6 +47,7 @@ pub fn run(caps: &Caps, policy: &str, zone: &str) {
     ops::mali(mode, caps, true);
     universal::mqsas("stop");
     if agghal == "1" {
+        universal::hal_bind();
         universal::init_thermal("stop");
     }
     log("INFO", "sleep 1");

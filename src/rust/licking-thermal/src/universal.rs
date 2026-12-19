@@ -253,88 +253,18 @@ pub fn init_thermal(action: &str) {
     log("SUCCESS", &format!("init_thermal: {} done", action));
 }
 
-/// Re-issue ctl.stop when a ROM restarts one of the thermal services.
-/// Returns true when a restart was observed so the caller can enable the
-/// mount fallback for ROMs whose HAL is not kept down by init controls.
-pub fn thermal_guard_snapshot() -> Vec<(String, String)> {
-    thermal_services()
-        .iter()
-        .map(|name| {
-            let state = run_out("getprop", &[&format!("init.svc.{}", name)])
-                .trim()
-                .to_ascii_lowercase();
-            (name.clone(), state)
-        })
-        .collect()
-}
-
-fn service_restarted(previous: &[(String, String)], current: &[(String, String)]) -> bool {
-    current.iter().any(|(name, state)| {
-        let was_stopped = previous
-            .iter()
-            .find(|(previous_name, _)| previous_name == name)
-            .map(|(_, previous_state)| {
-                previous_state.is_empty()
-                    || previous_state == "stopped"
-                    || previous_state == "dead"
-                    || previous_state == "disabled"
-            })
-            .unwrap_or(true);
-        was_stopped && (state == "running" || state == "restarting")
-    })
-}
-
-pub fn thermal_guard_watchdog(previous: &mut Vec<(String, String)>) -> bool {
-    let current = thermal_guard_snapshot();
-    let restarted = service_restarted(previous, &current);
-    for (name, state) in &current {
-        if (state == "running" || state == "restarting")
-            && previous
-                .iter()
-                .find(|(previous_name, _)| previous_name == name)
-                .map(|(_, previous_state)| {
-                    previous_state.is_empty()
-                        || previous_state == "stopped"
-                        || previous_state == "dead"
-                        || previous_state == "disabled"
-                })
-                .unwrap_or(true)
-        {
-            log(
-                "WARNING",
-                &format!("thermal guard: '{}' is {}, issuing ctl.stop", name, state),
-            );
-            run("setprop", &["ctl.stop", name]);
-        }
-    }
-    *previous = current;
-    restarted
-}
-
 #[cfg(test)]
 mod tests {
-    use super::service_restarted;
+    use super::is_thermal_lib;
 
     #[test]
-    fn service_restart_requires_stopped_to_running_transition() {
-        let previous = vec![
-            ("thermal-hal".to_string(), "stopped".to_string()),
-            ("thermal-engine".to_string(), "stopped".to_string()),
-        ];
-        let current = vec![
-            ("thermal-hal".to_string(), "running".to_string()),
-            ("thermal-engine".to_string(), "stopped".to_string()),
-        ];
-
-        assert!(service_restarted(&previous, &current));
-    }
-
-    #[test]
-    fn service_watchdog_ignores_already_running_baseline() {
-        let previous = vec![("thermal-hal".to_string(), "running".to_string())];
-        let current = vec![("thermal-hal".to_string(), "running".to_string())];
-
-        assert!(!service_restarted(&previous, &current));
+    fn thermal_lib_predicate_matches_hal_libraries() {
+        assert!(is_thermal_lib("libthermalhal.so"));
+        assert!(is_thermal_lib("thermal-engine"));
+        assert!(is_thermal_lib("vendor.qti.hardware.thermal.so"));
+        assert!(is_thermal_lib("throttlehal"));
+        assert!(!is_thermal_lib("thermal-engine.rc"));
+        assert!(!is_thermal_lib("libsurfaceflinger.so"));
     }
 }
 
@@ -392,19 +322,27 @@ pub fn mqsas(action: &str) {
     log("SUCCESS", &format!("mqsas: {} done", action));
 }
 
+fn is_thermal_lib(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    (name.contains("thermal") || name.contains("throttl")) && !name.ends_with(".rc")
+}
+
 fn thermal_libs() -> Vec<PathBuf> {
-    let predicate = |p: &Path| {
-        let name = p
-            .file_name()
-            .map(|n| n.to_string_lossy().to_ascii_lowercase())
-            .unwrap_or_default();
-        (name.contains("thermal") || name.contains("throttl")) && !name.ends_with(".rc")
-    };
-    let mut files = Vec::new();
-    for root in ["/system/lib", "/system/lib64", "/vendor"] {
-        collect_files(root, &predicate, &mut files);
-    }
-    dedupe(files)
+    static CACHE: OnceLock<Vec<PathBuf>> = OnceLock::new();
+    CACHE
+        .get_or_init(|| {
+            let predicate = |p: &Path| {
+                p.file_name()
+                    .map(|n| is_thermal_lib(&n.to_string_lossy()))
+                    .unwrap_or_default()
+            };
+            let mut files = Vec::new();
+            for root in ["/system/lib", "/system/lib64", "/vendor"] {
+                collect_files(root, &predicate, &mut files);
+            }
+            dedupe(files)
+        })
+        .clone()
 }
 
 /// AvaAddams
@@ -435,10 +373,6 @@ pub fn hal_bind() {
         write_file(HAL_FALLBACK_MARKER, "1\n");
     }
     log("SUCCESS", "hal_bind: done");
-}
-
-pub fn hal_fallback_active() -> bool {
-    is_file(HAL_FALLBACK_MARKER)
 }
 
 /// EvaAngelina
