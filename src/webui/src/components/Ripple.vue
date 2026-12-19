@@ -1,179 +1,77 @@
 <template>
   <component
     :is="as"
-    ref="container"
-    class="ripple-wrapper"
-    :class="{ 'non-touch': !isTouchDevice }"
-    :tabindex="resolvedTabindex"
+    class="pressable ripple-host relative overflow-hidden"
     v-bind="$attrs"
-    :disabled="as === 'button' ? disabled : undefined"
-    :aria-disabled="disabled || undefined"
     @pointerdown="handlePointerDown"
-    @keydown="handleKeydown"
-    @click.capture="handleClickCapture"
   >
-    <slot></slot>
+    <slot />
+    <span
+      v-for="ripple in ripples"
+      :key="ripple.id"
+      class="ripple"
+      :style="{ left: ripple.left, top: ripple.top, width: ripple.size, height: ripple.size }"
+      aria-hidden="true"
+    />
   </component>
 </template>
 
-<script>
-const isTouchDevice =
-  typeof window !== 'undefined' &&
-  ('ontouchstart' in window || navigator.maxTouchPoints > 0 || navigator.msMaxTouchPoints > 0)
-</script>
-
 <script setup>
-import { computed, ref, useAttrs } from 'vue'
+import { ref } from 'vue'
 
 defineOptions({ inheritAttrs: false })
 
-const props = defineProps({
+defineProps({
   as: {
-    type: [String, Object, Function],
-    default: 'div',
-  },
-  disabled: {
-    type: Boolean,
-    default: false,
+    type: String,
+    default: 'button',
   },
 })
 
-const attrs = useAttrs()
-const container = ref(null)
-
-const nativeInteractive = computed(() => props.as === 'button' || props.as === 'a')
-
-const resolvedTabindex = computed(() => {
-  if (attrs.tabindex !== undefined) return attrs.tabindex
-  if (nativeInteractive.value) return undefined
-  return props.disabled ? -1 : 0
-})
-
-function getElement() {
-  const target = container.value
-  if (!target) return null
-  if (target.$el) return target.$el
-  return target
-}
+let nextRippleId = 0
+const ripples = ref([])
 
 function handlePointerDown(event) {
-  if (props.disabled || typeof document === 'undefined') return
-  const element = getElement()
-  if (!element || typeof element.getBoundingClientRect !== 'function') return
+  if (event.button !== undefined && event.button !== 0) return
+  const host = event.currentTarget
+  if (!(host instanceof HTMLElement)) return
 
-  const rect = element.getBoundingClientRect()
-  const size = Math.max(rect.width, rect.height)
-  const x = event.clientX - rect.left - size / 2
-  const y = event.clientY - rect.top - size / 2
-  const duration = Math.min(0.8, Math.max(0.2, 0.2 + (rect.width / 800) * 0.3))
-
-  const ripple = document.createElement('span')
-  ripple.className = 'ripple'
-  ripple.style.cssText = `
-    width: ${size}px;
-    height: ${size}px;
-    left: ${x}px;
-    top: ${y}px;
-    animation-duration: ${duration}s;
-    transition: opacity ${duration}s ease;
-  `
-
-  element.appendChild(ripple)
-
-  const cleanup = () => {
-    ripple.classList.add('end')
-    setTimeout(() => ripple.remove(), duration * 1000)
-    document.removeEventListener('pointerup', cleanup)
-    document.removeEventListener('pointercancel', cleanup)
-    element.removeEventListener('pointerleave', cleanup)
+  const bounds = host.getBoundingClientRect()
+  const size = Math.max(bounds.width, bounds.height) * 1.6
+  const ripple = {
+    id: nextRippleId++,
+    left: `${event.clientX - bounds.left - size / 2}px`,
+    top: `${event.clientY - bounds.top - size / 2}px`,
+    size: `${size}px`,
   }
-
-  document.addEventListener('pointerup', cleanup)
-  document.addEventListener('pointercancel', cleanup)
-  element.addEventListener('pointerleave', cleanup)
-}
-
-function handleKeydown(event) {
-  if (nativeInteractive.value || props.disabled) return
-  if (event.key === 'Enter' || event.key === ' ') {
-    event.preventDefault()
-    const element = getElement()
-    if (element && typeof element.click === 'function') element.click()
-  }
-}
-
-function handleClickCapture(event) {
-  if (!props.disabled) return
-  event.preventDefault()
-  event.stopImmediatePropagation()
+  ripples.value = [...ripples.value, ripple]
+  setTimeout(() => {
+    ripples.value = ripples.value.filter((entry) => entry.id !== ripple.id)
+  }, 450)
 }
 </script>
 
 <style scoped>
-.ripple-wrapper {
-  position: relative;
-  overflow: hidden;
-  outline: none;
-  transition: background-color 0.2s ease;
-}
-
-.ripple-wrapper:focus-visible {
-  outline: 2px solid currentColor;
-  outline-offset: 2px;
-}
-
-.ripple-wrapper.non-touch::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background-color: transparent;
-  transition: background-color 0.2s ease;
-  pointer-events: none;
-  border-radius: inherit;
-}
-
-.ripple-wrapper.non-touch:hover::before {
-  background-color: color-mix(in srgb, currentColor 9%, transparent);
-}
-
-.ripple-wrapper.non-touch:focus-visible::before {
-  z-index: -1;
-}
-</style>
-
-<style>
 .ripple {
   position: absolute;
-  border-radius: 50%;
-  transform: scale(0);
-  opacity: 0.6;
-  animation: ripple-animation ease-out forwards;
+  border-radius: 9999px;
+  background: currentColor;
+  opacity: 0.16;
   pointer-events: none;
-  animation-duration: 0.6s;
-  background: color-mix(in srgb, currentColor 20%, transparent);
+  transform: scale(0);
+  animation: miuix-ripple 420ms cubic-bezier(0.2, 0, 0, 1) forwards;
 }
 
-.ripple.end {
-  opacity: 0;
-}
-
-@keyframes ripple-animation {
+@keyframes miuix-ripple {
   to {
-    transform: scale(3);
+    transform: scale(1);
+    opacity: 0;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .ripple {
-    animation-duration: 0.1s !important;
-  }
-  @keyframes ripple-animation {
-    to {
-      transform: scale(1.5);
-    }
+    display: none;
   }
 }
 </style>

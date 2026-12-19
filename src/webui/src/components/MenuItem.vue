@@ -1,14 +1,14 @@
 <template>
   <button
     type="button"
-    class="w-full text-left px-4 py-3 flex items-center gap-3 hover:bg-on-surface/10 transition-colors text-on-surface"
+    class="flex w-full items-center gap-3 px-4 py-3 text-left text-body text-on-surface transition-colors hover:bg-on-surface/5 active:bg-on-surface/10"
     @click="handleClick"
   >
-    <div v-if="$slots.icon" class="shrink-0 text-on-surface">
+    <span v-if="$slots.icon" class="shrink-0 text-on-surface-secondary">
       <slot name="icon"></slot>
-    </div>
+    </span>
 
-    <span class="text-sm font-medium">
+    <span class="min-w-0 flex-1 truncate font-medium">
       <slot></slot>
     </span>
   </button>

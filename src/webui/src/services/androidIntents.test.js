@@ -26,14 +26,14 @@ describe('Android intents', () => {
     expect(exec).not.toHaveBeenCalled()
   })
 
-  it('validates package names with Encore package rules', () => {
+  it('validates package names', () => {
     expect(isValidPackageName('com.example.game')).toBe(true)
     expect(isValidPackageName('single')).toBe(false)
     expect(isValidPackageName('1com.example')).toBe(false)
     expect(isValidPackageName('com..example')).toBe(false)
   })
 
-  it('launches apps and opens app info with Encore intent commands', async () => {
+  it('launches apps and opens app info through host intents', async () => {
     await launchApp('com.example.game')
     expect(exec).toHaveBeenLastCalledWith(
       "monkey -p 'com.example.game' -c android.intent.category.LAUNCHER 1",

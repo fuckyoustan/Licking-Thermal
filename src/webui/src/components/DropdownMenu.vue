@@ -7,16 +7,16 @@
     <div v-if="isOpen" class="fixed inset-0 z-40" @click="close"></div>
 
     <Transition
-      enter-active-class="transition duration-50 ease-out"
-      enter-from-class="transform scale-90 opacity-0"
-      enter-to-class="transform scale-100 opacity-100"
-      leave-active-class="transition duration-40 ease-in-out"
-      leave-from-class="transform scale-100 opacity-100"
-      leave-to-class="transform scale-90 opacity-0"
+      enter-active-class="transition duration-150 ease-out"
+      enter-from-class="scale-95 opacity-0"
+      enter-to-class="scale-100 opacity-100"
+      leave-active-class="transition duration-100 ease-in"
+      leave-from-class="scale-100 opacity-100"
+      leave-to-class="scale-95 opacity-0"
     >
       <div
         v-show="isOpen"
-        class="absolute ltr:right-0 rtl:left-0 top-full w-max min-w-42 rounded-sm bg-surface-container-high shadow-xl border border-outline-variant/20 overflow-hidden z-50 origin-top-right py-2"
+        class="absolute top-full z-50 mt-1 w-max min-w-44 origin-top-right overflow-hidden rounded-2xl border border-divider bg-surface-container-high py-1 shadow-xl ltr:right-0 rtl:left-0"
       >
         <slot name="content" :close="close"></slot>
       </div>

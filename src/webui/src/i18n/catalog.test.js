@@ -52,7 +52,7 @@ describe('locale catalogs', () => {
     })
   }
 
-  it('contains the Encore parity additions', () => {
+  it('contains the added locale keys used by the WebUI', () => {
     for (const key of requiredKeys) {
       expect(english[key], key).toBeTruthy()
     }

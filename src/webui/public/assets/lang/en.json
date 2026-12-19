@@ -3,6 +3,8 @@
   "navApps": "Apps",
   "navSettings": "Settings",
   "navigationLabel": "Main navigation",
+  "homeDeviceGroup": "Device",
+  "homeSystemGroup": "System",
   "loading": "Loading…",
   "back": "Back",
   "infoVersionTitle": "Version",

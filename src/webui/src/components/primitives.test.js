@@ -23,15 +23,19 @@ async function render(component, props = {}, slot) {
   return renderToString(app)
 }
 
-describe('Encore shared primitives', () => {
-  it('renders ToggleSwitch checked, labelled and disabled states', async () => {
-    const html = await render(ToggleSwitch, { modelValue: true, label: 'Monet Colors' })
-    expect(html).toContain('type="checkbox"')
-    expect(html).toContain('checked')
-    expect(html).toContain('aria-label="Monet Colors"')
+describe('MIUIX shared primitives', () => {
+  it('renders ToggleSwitch checked, unchecked and disabled states', async () => {
+    const checked = await render(ToggleSwitch, { modelValue: true, label: 'Monet Colors' })
+    expect(checked).toContain('type="checkbox"')
+    expect(checked).toContain('checked')
+    expect(checked).toContain('aria-label="Monet Colors"')
+    expect(checked).toContain('bg-primary')
+    expect(checked).toContain('translate-x-[25px]')
 
-    const disabled = await render(ToggleSwitch, { modelValue: false, disabled: true, label: 'Blur' })
-    expect(disabled).toContain('disabled')
+    const unchecked = await render(ToggleSwitch, { modelValue: false, disabled: true, label: 'Blur' })
+    expect(unchecked).toContain('disabled')
+    expect(unchecked).toContain('bg-secondary')
+    expect(unchecked).toContain('translate-x-[4px]')
   })
 
   it('renders RadioButton checked and disabled state', async () => {
@@ -44,6 +48,7 @@ describe('Encore shared primitives', () => {
     expect(html).toContain('type="radio"')
     expect(html).toContain('checked')
     expect(html).toContain('Bahasa Indonesia')
+    expect(html).toContain('border-primary')
 
     const disabled = await render(RadioButton, {
       name: 'lang',
@@ -53,6 +58,7 @@ describe('Encore shared primitives', () => {
       disabled: true,
     })
     expect(disabled).toContain('disabled')
+    expect(disabled).toContain('border-outline')
   })
 
   it('renders Modal only when open with dialog semantics', async () => {
@@ -77,13 +83,25 @@ describe('Encore shared primitives', () => {
     const ripple = await render(Ripple, { as: 'button', disabled: true }, () => 'Action')
     expect(ripple).toContain('<button')
     expect(ripple).toContain('disabled')
-    expect(ripple).toContain('ripple-wrapper')
+    expect(ripple).toContain('ripple-host')
+    expect(ripple).toContain('pressable')
+    expect(ripple).toContain('Action')
 
     const dropdownApp = createSSRApp({
-      render: () => h(DropdownMenu, null, { trigger: () => h('button', 'Menu trigger') }),
+      render: () =>
+        h(
+          DropdownMenu,
+          null,
+          {
+            trigger: () => h('button', 'Menu trigger'),
+            content: () => h('p', 'Menu body'),
+          },
+        ),
     })
     const dropdown = await renderToString(dropdownApp)
     expect(dropdown).toContain('Menu trigger')
+    expect(dropdown).toContain('Menu body')
+    expect(dropdown).toContain('rounded-2xl')
 
     const item = await render(MenuItem, {}, () => 'Launch app')
     expect(item).toContain('<button')

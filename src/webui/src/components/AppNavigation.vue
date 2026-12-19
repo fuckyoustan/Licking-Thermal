@@ -1,90 +1,124 @@
 <template>
-  <nav
-    ref="navEl"
-    class="footer fixed bottom-0 left-0 right-0 w-full flex items-end bg-surface-container shadow-lg z-50 md:left-0 md:top-0 md:bottom-0 md:w-23 md:h-full md:flex-col"
-    :aria-label="$t('navigationLabel')"
-    :style="{
-      paddingBottom: 'var(--window-inset-bottom, 0px)',
-      paddingRight: 'var(--window-inset-right, 0px)',
-      paddingLeft: 'var(--window-inset-left, 0px)',
-    }"
-  >
+  <nav class="miuix-nav" :aria-label="$t('navigationLabel')">
     <div
-      class="w-full h-20 flex items-center justify-center md:h-full md:flex-col md:justify-center"
+      ref="barElement"
+      class="nav-bar fixed inset-x-3 bottom-3 z-50 rounded-full border border-divider bg-surface-container shadow-xl md:hidden"
+      :style="barStyle"
     >
-      <RouterLink
-        v-for="item in items"
-        :key="item.to"
-        :to="item.to"
-        class="footer-btn gap-1 w-full max-w-50 text-on-secondary-container border-none bg-transparent text-sm flex justify-center items-center flex-col user-select-none p-0 no-underline transition-colors duration-200 md:max-h-min md:py-3"
-        :class="{
-          'text-on-background': isActive(item),
-          'text-on-surface-variant': !isActive(item),
-        }"
-        :aria-current="isActive(item) ? 'page' : undefined"
-      >
-        <div
-          class="footer-btn-icon h-8 flex justify-center items-center rounded-full transition-[background-color,padding] duration-200 ease-in-out"
-          :class="{
-            'bg-secondary-container px-5': isActive(item),
-            'px-0': !isActive(item),
-          }"
+      <div class="flex h-16 items-center justify-around">
+        <RouterLink
+          v-for="item in items"
+          :key="item.to"
+          v-slot="{ href, navigate }"
+          :to="item.to"
+          custom
         >
-          <component :is="item.icon" :active="isActive(item)" />
-        </div>
-        <div class="footer-btn-text text-xs">
-          <span class="font-medium">{{ $t(item.label) }}</span>
-        </div>
-      </RouterLink>
+          <a
+            :href="href"
+            :aria-current="isActive(item) ? 'page' : undefined"
+            class="pressable flex min-w-16 flex-col items-center justify-center gap-1 px-3 py-1.5"
+            :class="isActive(item) ? 'text-primary' : 'text-on-surface-secondary'"
+            @click="navigate"
+          >
+            <span
+              class="flex h-8 items-center justify-center rounded-full px-4 transition-colors"
+              :class="isActive(item) ? 'bg-primary text-on-primary' : 'bg-transparent'"
+            >
+              <component :is="item.icon" :size="22" :active="isActive(item)" />
+            </span>
+            <span v-if="isActive(item)" class="text-caption font-medium">{{ $t(item.label) }}</span>
+            <span v-else class="sr-only">{{ $t(item.label) }}</span>
+          </a>
+        </RouterLink>
+      </div>
+    </div>
+
+    <div
+      class="nav-rail fixed bottom-0 left-0 top-0 z-50 hidden w-20 flex-col items-center border-r border-divider bg-surface md:flex"
+      :style="railStyle"
+    >
+      <div class="flex w-full flex-1 flex-col items-center gap-2 py-4">
+        <RouterLink
+          v-for="item in items"
+          :key="item.to"
+          v-slot="{ href, navigate }"
+          :to="item.to"
+          custom
+        >
+          <a
+            :href="href"
+            :aria-current="isActive(item) ? 'page' : undefined"
+            class="pressable flex w-full flex-col items-center justify-center gap-1 px-1 py-1.5"
+            :class="isActive(item) ? 'text-primary' : 'text-on-surface-secondary'"
+            @click="navigate"
+          >
+            <span
+              class="flex h-8 items-center justify-center rounded-full px-4 transition-colors"
+              :class="isActive(item) ? 'bg-primary text-on-primary' : 'bg-transparent'"
+            >
+              <component :is="item.icon" :size="22" :active="isActive(item)" />
+            </span>
+            <span v-if="isActive(item)" class="text-caption font-medium">{{ $t(item.label) }}</span>
+            <span v-else class="sr-only">{{ $t(item.label) }}</span>
+          </a>
+        </RouterLink>
+      </div>
     </div>
   </nav>
 </template>
 
 <script setup>
 import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { RouterLink, useRoute } from 'vue-router'
 import GamesIcon from './icons/Games.vue'
 import HomeIcon from './icons/Home.vue'
 import SettingsIcon from './icons/Settings.vue'
 
-const route = useRoute()
 const items = [
   { to: '/', label: 'navHome', icon: HomeIcon },
   { to: '/apps', label: 'navApps', icon: GamesIcon },
   { to: '/settings', label: 'navSettings', icon: SettingsIcon },
 ]
 
-const isActive = (item) => {
+const route = useRoute()
+
+function isActive(item) {
   if (item.to === '/') return route.path === '/'
-  return route.path.startsWith(item.to)
+  return route.path === item.to || route.path.startsWith(`${item.to}/`)
 }
 
-const navEl = ref(null)
+const barStyle = {
+  paddingLeft: 'var(--window-inset-left, 0px)',
+  paddingRight: 'var(--window-inset-right, 0px)',
+  paddingBottom: 'var(--window-inset-bottom, 0px)',
+}
+const railStyle = {
+  paddingTop: 'var(--window-inset-top, 0px)',
+  paddingBottom: 'var(--window-inset-bottom, 0px)',
+}
+
+const barElement = ref(null)
 let observer = null
 
+function updateNavHeight() {
+  if (!barElement.value || typeof document === 'undefined') return
+  const height = barElement.value.getBoundingClientRect().height
+  if (height > 0) {
+    document.documentElement.style.setProperty('--nav-height', `${Math.ceil(height)}px`)
+  }
+}
+
 onMounted(() => {
-  if (!navEl.value || typeof ResizeObserver === 'undefined') return
-  observer = new ResizeObserver(([entry]) => {
-    const height = entry.borderBoxSize?.[0]?.blockSize ?? entry.target.offsetHeight
-    document.documentElement.style.setProperty('--nav-height', `${height}px`)
-  })
-  observer.observe(navEl.value)
+  updateNavHeight()
+  if (typeof ResizeObserver !== 'undefined' && barElement.value) {
+    observer = new ResizeObserver(updateNavHeight)
+    observer.observe(barElement.value)
+  }
+  window.addEventListener('resize', updateNavHeight)
 })
 
 onBeforeUnmount(() => {
   observer?.disconnect()
-  observer = null
+  if (typeof window !== 'undefined') window.removeEventListener('resize', updateNavHeight)
 })
 </script>
-
-<style scoped>
-.footer-btn {
-  flex: 1;
-}
-
-.footer-btn-icon {
-  transition:
-    background-color 0.2s ease,
-    padding 0.25s cubic-bezier(0.4, 0, 0.2, 1);
-}
-</style>

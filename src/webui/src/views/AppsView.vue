@@ -1,121 +1,106 @@
 <template>
-  <div class="page apps-page h-full flex flex-col overflow-hidden bg-surface">
-    <div class="max-w-3xl mx-auto h-full flex flex-col w-full">
-      <div class="flex-none p-5 pb-0">
-        <div class="flex justify-between items-center mb-6 text-on-surface">
-          <h1 class="text-xl font-semibold">{{ $t('navApps') }}</h1>
-        </div>
+  <section class="page flex h-full flex-col overflow-hidden bg-surface">
+    <TopAppBar :title="$t('navApps')" large />
 
-        <div class="bg-surface-container mb-4 p-3 rounded-full">
-          <label class="flex items-center gap-3">
-            <SearchIcon class="ml-2 text-on-surface-variant shrink-0" />
-            <input
-              v-model="store.searchQuery"
-              type="search"
-              :aria-label="$t('searchPlaceholder')"
-              :placeholder="$t('searchPlaceholder')"
-              class="bg-transparent border-none outline-none text-on-surface placeholder-on-surface-variant w-full"
-            />
-            <button
-              v-if="store.searchQuery"
-              type="button"
-              :aria-label="$t('clearSearch')"
-              class="text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer mr-3"
-              @click="store.searchQuery = ''"
-            >
-              <CloseIcon class="w-5 h-5" />
-            </button>
-          </label>
-        </div>
+    <div class="mx-auto w-full max-w-3xl px-4 pb-2">
+      <div class="flex h-12 items-center gap-2 rounded-[20px] bg-surface-container px-4">
+        <SearchIcon :size="20" class="shrink-0 text-on-surface-variant-actions" />
+        <input
+          v-model="store.searchQuery"
+          type="search"
+          :aria-label="$t('searchPlaceholder')"
+          :placeholder="$t('searchPlaceholder')"
+          class="min-w-0 flex-1 bg-transparent text-body text-on-surface outline-none placeholder:text-on-surface-variant-actions"
+        />
+        <button
+          v-if="store.searchQuery"
+          type="button"
+          :aria-label="$t('clearSearch')"
+          class="pressable flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-on-surface-secondary hover:bg-on-surface/5"
+          @click="store.searchQuery = ''"
+        >
+          <CloseIcon :size="18" />
+        </button>
       </div>
+    </div>
 
-      <div
-        ref="scrollContainer"
-        class="scrollbar-hidden pb-safe-nav flex-1 min-h-0 overflow-y-scroll px-5"
-        @pointerdown.capture="captureScrollPosition"
-        @focusin="restoreScrollPosition"
-      >
+    <div
+      ref="scrollContainer"
+      class="scrollbar-hidden flex-1 min-h-0 overflow-y-scroll px-4 pb-safe-nav"
+      @pointerdown.capture="captureScrollPosition"
+      @focusin="restoreScrollPosition"
+    >
+      <div class="mx-auto max-w-3xl pb-4">
         <div
           v-if="store.loading"
-          class="flex flex-col items-center gap-3 pt-8 text-on-surface-variant"
+          class="flex flex-col items-center gap-3 py-12 text-on-surface-secondary"
           role="status"
         >
-          <LoadingSpinner class="text-primary" />
-          <span>{{ $t('loadingApps') }}</span>
+          <LoadingSpinner :size="28" class="text-primary" />
+          <p class="text-body2">{{ $t('loadingApps') }}</p>
         </div>
 
-        <p v-else-if="store.error" class="text-center py-8 text-error" role="alert">
+        <p v-else-if="store.error" class="py-8 text-center text-body2 text-error" role="alert">
           {{ store.error }}
         </p>
 
-        <div v-else class="pb-4">
-          <div
+        <div
+          v-else-if="!store.filteredApps.length"
+          class="py-12 text-center text-body2 text-on-surface-secondary"
+        >
+          {{ $t('noApps') }}
+        </div>
+
+        <div
+          v-else
+          class="divide-y divide-divider overflow-hidden rounded-[20px] bg-surface-container"
+        >
+          <RouterLink
             v-for="app in store.filteredApps"
             :key="app.packageName"
-            :class="['md3-list', { 'single-card-item': store.filteredApps.length === 1 }]"
+            :to="{ name: 'AppSettings', params: { packageName: app.packageName } }"
+            :data-enabled="isEnabled(app.packageName)"
+            class="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-on-surface/5 active:bg-on-surface/10"
           >
-            <RouterLink
-              class="md3-list-item block"
-              :to="{ name: 'AppSettings', params: { packageName: app.packageName } }"
-              :data-enabled="isEnabled(app.packageName)"
+            <img
+              :src="appIcon(app)"
+              alt=""
+              class="h-11 w-11 shrink-0 rounded-[14px] bg-surface-container-high object-cover"
+              @error="onIconError(app, $event)"
+            />
+            <span class="min-w-0 flex-1">
+              <span class="block truncate text-body font-medium text-on-surface">
+                {{ app.appLabel || app.packageName }}
+              </span>
+              <span
+                v-if="app.appLabel"
+                class="block truncate text-footnote text-on-surface-secondary"
+              >
+                {{ app.packageName }}
+              </span>
+            </span>
+            <span
+              v-if="isEnabled(app.packageName)"
+              class="shrink-0 rounded-full bg-primary/10 px-2.5 py-1 text-caption font-medium text-primary"
             >
-              <div class="flex items-center justify-between px-5 py-4">
-                <div class="flex items-center gap-4 min-w-0 flex-1">
-                  <img
-                    :src="app.iconUrl || app.icon || app.fallbackIcon || FALLBACK_APP_ICON"
-                    loading="lazy"
-                    class="w-12 h-12 rounded-full object-cover shrink-0"
-                    :alt="app.appLabel || app.packageName"
-                    @error="onIconError($event, app)"
-                  />
-                  <div class="flex-1 min-w-0">
-                    <h3 class="text-sm font-medium text-on-surface truncate">
-                      {{ app.appLabel || app.packageName }}
-                    </h3>
-                    <p
-                      v-if="app.appLabel && app.appLabel !== app.packageName"
-                      class="text-xs text-on-surface-variant truncate mt-1"
-                    >
-                      {{ app.packageName }}
-                    </p>
-                    <div v-if="isEnabled(app.packageName)" class="flex items-center gap-1 mt-1">
-                      <span class="inline-flex items-center bg-primary rounded-sm px-1.5 py-0.5">
-                        <span class="text-[10px] text-on-primary font-semibold uppercase">{{
-                          $t('appEnabled')
-                        }}</span>
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                <div
-                  class="w-7 h-7 rounded-full bg-surface-dim flex items-center justify-center shrink-0 ms-3"
-                >
-                  <ChevronRightIcon
-                    class="text-on-surface-variant shrink-0 rtl:rotate-180"
-                    :size="22"
-                  />
-                </div>
-              </div>
-            </RouterLink>
-          </div>
-
-          <div
-            v-if="store.filteredApps.length === 0"
-            class="text-center py-8 text-on-surface-variant"
-          >
-            <p>{{ $t('noApps') }}</p>
-          </div>
+              {{ $t('appEnabled') }}
+            </span>
+            <ChevronRightIcon
+              :size="20"
+              class="shrink-0 text-on-surface-variant-actions rtl:rotate-180"
+            />
+          </RouterLink>
         </div>
       </div>
     </div>
-  </div>
+  </section>
 </template>
 
 <script setup>
 import { onMounted } from 'vue'
 import { RouterLink } from 'vue-router'
 import LoadingSpinner from '../components/LoadingSpinner.vue'
+import TopAppBar from '../components/TopAppBar.vue'
 import ChevronRightIcon from '../components/icons/ChevronRight.vue'
 import CloseIcon from '../components/icons/Close.vue'
 import SearchIcon from '../components/icons/Search.vue'
@@ -124,24 +109,24 @@ import { FALLBACK_APP_ICON, resolvePackageIcon } from '../services/appRepository
 import { useAppsStore } from '../stores/apps.js'
 
 const store = useAppsStore()
-const {
-  scrollContainer,
-  captureScrollPosition,
-  restoreScrollPosition,
-} = useScrollRetention()
+const { scrollContainer, captureScrollPosition, restoreScrollPosition } = useScrollRetention()
 
 function isEnabled(packageName) {
   return store.activePackages.includes(packageName)
 }
 
-onMounted(() => {
-  if (!store.apps.length && !store.loading) void store.loadApps()
-})
+function appIcon(app) {
+  return app.iconUrl || app.icon || app.fallbackIcon || FALLBACK_APP_ICON
+}
 
-async function onIconError(event, app) {
+async function onIconError(app, event) {
   const image = event.currentTarget
   if (image.dataset.fallbackApplied) return
   image.dataset.fallbackApplied = 'true'
   image.src = app.fallbackIcon || (await resolvePackageIcon(app.packageName))
 }
+
+onMounted(() => {
+  if (!store.apps.length && !store.loading) void store.loadApps()
+})
 </script>

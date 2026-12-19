@@ -1,26 +1,15 @@
 <template>
-  <section class="page h-full flex flex-col overflow-hidden bg-surface">
-    <header class="flex-none p-5 mb-2 relative z-50">
-      <div class="flex items-center justify-between gap-4">
-        <div class="flex items-center gap-4 min-w-0">
-          <RouterLink
-            to="/apps"
-            :aria-label="$t('back')"
-            class="p-2 -ml-2 rounded-full text-on-surface hover:bg-on-surface/10 transition-colors"
-          >
-            <ArrowLeftIcon class="w-6 h-6 rtl:rotate-180" />
-          </RouterLink>
-          <h1 class="text-xl font-semibold text-on-surface truncate">{{ $t('gameSettings') }}</h1>
-        </div>
-
+  <section class="page flex h-full flex-col overflow-hidden bg-surface">
+    <TopAppBar :title="$t('gameSettings')" back-to="/apps">
+      <template #actions>
         <DropdownMenu>
           <template #trigger>
             <button
               type="button"
-              class="p-2 -mr-2 rounded-full text-on-surface hover:bg-on-surface/10 transition-colors"
+              class="pressable inline-flex h-10 w-10 items-center justify-center rounded-full text-on-surface hover:bg-on-surface/5"
               :aria-label="$t('asMoreActions')"
             >
-              <DotsVerticalIcon />
+              <DotsVerticalIcon :size="22" />
             </button>
           </template>
           <template #content="{ close }">
@@ -34,154 +23,135 @@
             </MenuItem>
           </template>
         </DropdownMenu>
-      </div>
-    </header>
+      </template>
+    </TopAppBar>
 
-    <div class="scrollbar-hidden pb-safe-nav flex-1 min-h-0 overflow-y-scroll px-5">
-      <div class="max-w-3xl mx-auto pb-4 space-y-6" :data-zone="config.zone">
-        <p v-if="store.loading" class="text-sm text-on-surface-variant" role="status">
+    <div class="scrollbar-hidden flex-1 min-h-0 overflow-y-scroll px-4 pb-safe-nav">
+      <div class="mx-auto max-w-3xl space-y-4 pb-6" :data-zone="config.zone">
+        <p v-if="store.loading" class="px-2 text-body2 text-on-surface-secondary" role="status">
           {{ $t('loadingApps') }}
         </p>
-        <p v-else-if="store.error" class="text-sm text-error" role="alert">{{ store.error }}</p>
+        <p v-else-if="store.error" class="px-2 text-body2 text-error" role="alert">
+          {{ store.error }}
+        </p>
 
-        <div class="space-y-2" data-setting="application">
-          <h2 class="text-on-surface-variant text-sm font-medium">{{ $t('asSectionApp') }}</h2>
-          <div class="flex items-center gap-4">
-            <img
-              :src="appIcon"
-              alt=""
-              class="w-10.5 h-10.5 rounded-full object-cover shrink-0"
-              @error="onIconError"
-            />
-            <div class="min-w-0">
-              <h3 class="text-base font-medium text-on-surface truncate">{{ app?.appLabel || packageName }}</h3>
-              <p class="text-sm text-on-surface-variant allow-copy truncate">{{ packageName }}</p>
-            </div>
+        <div
+          class="flex items-center gap-4 rounded-[20px] bg-surface-container p-4"
+          data-setting="application"
+        >
+          <img
+            :src="appIcon"
+            alt=""
+            class="h-12 w-12 shrink-0 rounded-[14px] bg-surface-container-high object-cover"
+            @error="onIconError"
+          />
+          <div class="min-w-0">
+            <h2 class="truncate text-title4 text-on-surface">{{ app?.appLabel || packageName }}</h2>
+            <p class="allow-copy truncate text-footnote text-on-surface-secondary">{{ packageName }}</p>
           </div>
         </div>
 
-        <div class="flex items-center justify-between gap-4" data-setting="enabled">
-          <div class="flex items-center gap-8">
-            <CandyIcon :size="25" class="text-primary shrink-0" />
-            <div class="pr-4">
-              <h3 class="text-base font-medium text-on-surface">{{ $t('asEnableTweaks') }}</h3>
-            </div>
-          </div>
+        <div
+          class="flex items-center justify-between gap-4 rounded-[20px] bg-surface-container px-4 py-3.5"
+          data-setting="enabled"
+        >
+          <h3 class="text-body font-medium text-on-surface">{{ $t('asEnableTweaks') }}</h3>
           <ToggleSwitch
             :model-value="enabled"
             :label="$t('asEnableTweaks')"
-            class="opacity-100!"
             @update:model-value="update('enabled', $event)"
           />
         </div>
 
-        <hr class="border-outline-variant opacity-65 -mx-5" />
-
-        <div class="space-y-6">
-          <h2
-            class="text-on-surface-variant text-sm font-medium"
-            :class="{ 'opacity-50': !config.isCustomized }"
-          >
+        <div>
+          <h2 class="px-3 pb-2 text-footnote font-medium text-on-surface-secondary">
             {{ $t('asSectionPref') }}
           </h2>
 
-          <div class="space-y-6" :data-custom-disabled="!config.isCustomized">
-            <div class="flex items-center justify-between gap-4" data-setting="custom-config">
-              <div class="flex items-center gap-8">
-                <FeatherIcon :size="25" class="text-primary shrink-0" />
-                <div class="pr-4">
-                  <h3 class="text-base font-medium text-on-surface">{{ $t('asCustomConfig') }}</h3>
-                  <p class="text-sm text-on-surface-variant">{{ $t('asCustomConfigDesc') }}</p>
-                </div>
+          <div
+            class="divide-y divide-divider overflow-hidden rounded-[20px] bg-surface-container"
+            :data-custom-disabled="!config.isCustomized"
+          >
+            <div
+              class="flex items-center justify-between gap-4 px-4 py-3.5"
+              data-setting="custom-config"
+            >
+              <div class="min-w-0">
+                <h3 class="text-body text-on-surface">{{ $t('asCustomConfig') }}</h3>
+                <p class="text-footnote text-on-surface-secondary">{{ $t('asCustomConfigDesc') }}</p>
               </div>
               <ToggleSwitch
                 :model-value="config.isCustomized"
                 :label="$t('asCustomConfig')"
-                class="opacity-100!"
                 @update:model-value="update('isCustomized', $event)"
               />
             </div>
 
             <div
-              class="flex items-center justify-between gap-4"
+              class="flex items-center justify-between gap-4 px-4 py-3.5"
               :class="{ 'opacity-50': !config.isCustomized }"
               data-setting="agg"
             >
-              <div class="flex items-center gap-8">
-                <FeatherIcon :size="25" class="text-primary shrink-0" />
-                <div class="pr-4">
-                  <div class="flex items-center gap-2">
-                    <h3 class="text-base font-medium text-on-surface">{{ $t('aggMode') }}</h3>
-                    <button
-                      type="button"
-                      class="text-on-surface-variant hover:text-on-surface transition-colors"
-                      :aria-label="$t('infoModals.aggressive.title')"
-                      @click="showInfo('aggressive')"
-                    >
-                      <InformationOutlineIcon :size="18" />
-                    </button>
-                  </div>
-                  <p class="text-sm text-on-surface-variant">{{ $t('asAggModeDesc') }}</p>
+              <div class="min-w-0">
+                <div class="flex items-center gap-2">
+                  <h3 class="text-body text-on-surface">{{ $t('aggMode') }}</h3>
+                  <button
+                    type="button"
+                    class="text-on-surface-variant-actions"
+                    :aria-label="$t('infoModals.aggressive.title')"
+                    @click="showInfo('aggressive')"
+                  >
+                    <InformationOutlineIcon :size="18" />
+                  </button>
                 </div>
+                <p class="text-footnote text-on-surface-secondary">{{ $t('asAggModeDesc') }}</p>
               </div>
               <ToggleSwitch
                 :model-value="config.agg"
                 :label="$t('aggMode')"
                 :disabled="!config.isCustomized"
-                class="opacity-100!"
                 @update:model-value="update('agg', $event)"
               />
             </div>
 
             <div
               v-if="config.agg"
-              class="flex items-center justify-between gap-4"
+              class="flex items-center justify-between gap-4 px-4 py-3.5"
               :class="{ 'opacity-50': !config.isCustomized }"
               data-setting="agg-hal"
             >
-              <div class="flex items-center gap-8">
-                <NoEntryIcon :size="25" class="text-primary shrink-0" />
-                <div class="pr-4">
-                  <div class="flex items-center gap-2">
-                    <h3 class="text-base font-medium text-on-surface">{{ $t('disableHal') }}</h3>
-                    <button
-                      type="button"
-                      class="text-on-surface-variant hover:text-on-surface transition-colors"
-                      :aria-label="$t('infoModals.disableHal.title')"
-                      @click="showInfo('disableHal')"
-                    >
-                      <InformationOutlineIcon :size="18" />
-                    </button>
-                  </div>
-                  <p class="text-sm text-on-surface-variant">{{ $t('asDisableHalDesc') }}</p>
+              <div class="min-w-0">
+                <div class="flex items-center gap-2">
+                  <h3 class="text-body text-on-surface">{{ $t('disableHal') }}</h3>
+                  <button
+                    type="button"
+                    class="text-on-surface-variant-actions"
+                    :aria-label="$t('infoModals.disableHal.title')"
+                    @click="showInfo('disableHal')"
+                  >
+                    <InformationOutlineIcon :size="18" />
+                  </button>
                 </div>
+                <p class="text-footnote text-on-surface-secondary">{{ $t('asDisableHalDesc') }}</p>
               </div>
               <ToggleSwitch
                 :model-value="config.aggHal"
                 :label="$t('disableHal')"
                 :disabled="!config.isCustomized"
-                class="opacity-100!"
                 @update:model-value="update('aggHal', $event)"
               />
             </div>
 
             <div
-              class="space-y-3"
+              class="space-y-3 px-4 py-3.5"
               :class="{ 'opacity-50': !config.isCustomized }"
               data-setting="thermal-zone"
             >
-              <div class="flex items-start gap-8">
-                <TuneIcon :size="25" class="text-primary shrink-0" />
-                <div class="pr-4">
-                  <h3 class="text-base font-medium text-on-surface">{{ $t('thermZone') }}</h3>
-                  <p class="text-sm text-on-surface-variant">{{ $t('asZoneDesc') }}</p>
-                </div>
+              <div class="min-w-0">
+                <h3 class="text-body text-on-surface">{{ $t('thermZone') }}</h3>
+                <p class="text-footnote text-on-surface-secondary">{{ $t('asZoneDesc') }}</p>
               </div>
-              <div
-                class="flex flex-wrap gap-x-6 gap-y-3 pl-[57px]"
-                role="radiogroup"
-                :aria-label="$t('thermZone')"
-              >
+              <div class="space-y-3" role="radiogroup" :aria-label="$t('thermZone')">
                 <RadioButton
                   v-for="option in zoneOptions"
                   :key="option.value"
@@ -197,32 +167,25 @@
 
             <div
               v-if="config.zone !== '1'"
-              class="space-y-3"
+              class="space-y-3 px-4 py-3.5"
               :class="{ 'opacity-50': !config.isCustomized }"
               data-setting="thermal-policy"
             >
-              <div class="flex items-start gap-8">
-                <StarlyGearIcon :size="25" class="text-primary shrink-0" />
-                <div class="pr-4">
-                  <div class="flex items-center gap-2">
-                    <h3 class="text-base font-medium text-on-surface">{{ $t('thermPolicy') }}</h3>
-                    <button
-                      type="button"
-                      class="text-on-surface-variant hover:text-on-surface transition-colors"
-                      :aria-label="$t('infoModals.zonePolicy.title')"
-                      @click="showInfo('zonePolicy')"
-                    >
-                      <InformationOutlineIcon :size="18" />
-                    </button>
-                  </div>
-                  <p class="text-sm text-on-surface-variant">{{ $t('asPolicyDesc') }}</p>
+              <div class="min-w-0">
+                <div class="flex items-center gap-2">
+                  <h3 class="text-body text-on-surface">{{ $t('thermPolicy') }}</h3>
+                  <button
+                    type="button"
+                    class="text-on-surface-variant-actions"
+                    :aria-label="$t('infoModals.zonePolicy.title')"
+                    @click="showInfo('zonePolicy')"
+                  >
+                    <InformationOutlineIcon :size="18" />
+                  </button>
                 </div>
+                <p class="text-footnote text-on-surface-secondary">{{ $t('asPolicyDesc') }}</p>
               </div>
-              <div
-                class="flex flex-wrap gap-x-6 gap-y-3 pl-[57px]"
-                role="radiogroup"
-                :aria-label="$t('thermPolicy')"
-              >
+              <div class="space-y-3" role="radiogroup" :aria-label="$t('thermPolicy')">
                 <RadioButton
                   v-for="policy in policyOptions"
                   :key="policy"
@@ -240,28 +203,23 @@
       </div>
     </div>
 
-    <InfoDialog :item="infoItem" @close="infoItem = null" />
+    <InfoDialog :item="infoItem" :close-label="$t('btnGotIt')" @close="infoItem = null" />
   </section>
 </template>
 
 <script setup>
 import { computed, onMounted, ref } from 'vue'
-import { useRoute, RouterLink } from 'vue-router'
+import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import DropdownMenu from '../components/DropdownMenu.vue'
 import InfoDialog from '../components/InfoDialog.vue'
 import MenuItem from '../components/MenuItem.vue'
 import RadioButton from '../components/RadioButton.vue'
 import ToggleSwitch from '../components/ToggleSwitch.vue'
-import ArrowLeftIcon from '../components/icons/ArrowLeft.vue'
-import CandyIcon from '../components/icons/Candy.vue'
+import TopAppBar from '../components/TopAppBar.vue'
 import DotsVerticalIcon from '../components/icons/DotsVertical.vue'
-import FeatherIcon from '../components/icons/Feather.vue'
 import InformationOutlineIcon from '../components/icons/InformationOutline.vue'
-import NoEntryIcon from '../components/icons/NoEntry.vue'
 import OpenInNewIcon from '../components/icons/OpenInNew.vue'
-import StarlyGearIcon from '../components/icons/StarlyGear.vue'
-import TuneIcon from '../components/icons/Tune.vue'
 import { launchApp, openAppInfo } from '../services/androidIntents.js'
 import { FALLBACK_APP_ICON, resolvePackageIcon } from '../services/appRepository.js'
 import { toast } from '../services/ksuBridge.js'
@@ -286,7 +244,6 @@ const enabled = computed(() => store.activePackages.includes(packageName.value))
 const appIcon = computed(
   () => app.value?.iconUrl || app.value?.icon || app.value?.fallbackIcon || FALLBACK_APP_ICON,
 )
-const fallbackIcon = FALLBACK_APP_ICON
 const infoItem = ref(null)
 const zoneOptions = computed(() => [
   { value: '1', label: t('zoneKill') },

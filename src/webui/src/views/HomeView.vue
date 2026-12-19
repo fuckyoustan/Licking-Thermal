@@ -1,99 +1,138 @@
 <template>
-  <div class="page home-page h-full flex flex-col">
-    <div class="sticky top-0 z-10 bg-background">
-      <div class="max-w-3xl mx-auto p-5 pb-3">
-        <div class="flex justify-between items-center text-on-surface">
-          <h1 class="text-xl font-semibold">{{ t('navHome') }}</h1>
-        </div>
-      </div>
-    </div>
+  <section class="page flex h-full flex-col overflow-hidden bg-surface">
+    <TopAppBar :title="$t('navHome')" large />
 
-    <div class="scrollbar-hidden pb-safe-nav flex-1 min-h-0 overflow-y-scroll">
-      <div class="max-w-3xl mx-auto p-5 py-1">
+    <div class="scrollbar-hidden pb-safe-nav flex-1 min-h-0 overflow-y-scroll px-4">
+      <div class="mx-auto max-w-3xl space-y-5 pb-4">
         <div
-          class="bg-secondary-container mb-4 p-4 rounded-xl flex items-center justify-between text-on-secondary-container"
+          class="relative isolate overflow-hidden rounded-[28px] p-5"
+          :class="statusTone === 'active' ? 'bg-success text-on-success' : 'bg-surface-container text-on-surface'"
           :data-home-status="thermal.status"
+          :data-status-hero="statusTone"
         >
-          <img :src="avatarSrc" class="mx-2 w-22 h-22 rounded-full object-cover" alt="Licking Thermal" />
-          <div class="flex-1 flex flex-col px-3">
-            <span class="text-lg font-semibold">{{ statusLabel }}</span>
-            <span class="text-xs pt-1 block">{{ pidLabel }}</span>
-          </div>
-        </div>
-
-        <div class="mb-4 rounded-xl overflow-hidden bg-surface-container">
-          <img :src="preferences.bannerSrc" class="w-full h-auto block" alt="" @error="recoverBanner" />
-        </div>
-
-        <div class="bg-surface-container mb-4 p-4 rounded-xl text-on-surface">
-          <div v-for="row in infoRows" :key="row.key" class="py-2 px-2 flex items-start gap-4">
-            <component :is="row.icon" class="text-primary mt-2 shrink-0" />
-            <div>
-              <h3 class="text-sm font-medium text-on-surface">{{ t(row.label) }}</h3>
-              <span class="allow-copy text-xs text-on-surface-variant block mt-1">{{
-                thermal.deviceInfo[row.key]
-              }}</span>
+          <div class="relative z-10 max-w-[78%]">
+            <p class="text-caption uppercase tracking-[0.16em] opacity-70">Licking Thermal</p>
+            <p class="mt-2 text-title2">{{ statusLabel }}</p>
+            <div class="mt-5 space-y-1 text-body2 opacity-80">
+              <p>{{ $t('opMode') }} · {{ modeLabel }}</p>
+              <p>{{ pidLabel }}</p>
             </div>
           </div>
+          <component
+            :is="statusIcon"
+            :size="180"
+            class="pointer-events-none absolute -right-5 -top-3 opacity-15"
+          />
         </div>
 
-        <Ripple
-          as="button"
-          type="button"
-          :data-external-url="SUPPORT_URL"
-          class="cursor-pointer text-on-surface bg-surface-container mb-4 p-4 py-5 rounded-xl w-full text-left"
-          @click="openSupport"
-        >
-          <h2 class="text-sm font-medium px-2 mb-1 relative z-10">{{ t('supportTitle') }}</h2>
-          <p class="text-sm text-on-surface-variant px-2 mb-1 relative z-10">{{ t('supportDesc') }}</p>
-        </Ripple>
+        <section data-info-group="device">
+          <h2 class="px-3 pb-2 text-footnote font-medium text-on-surface-secondary">
+            {{ $t('homeDeviceGroup') }}
+          </h2>
+          <div class="divide-y divide-divider overflow-hidden rounded-[24px] bg-surface-container">
+            <div
+              v-for="row in deviceRows"
+              :key="row.key"
+              class="flex items-center gap-3 px-4 py-3.5"
+              :data-info="row.key"
+            >
+              <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+                <component :is="row.icon" :size="20" />
+              </span>
+              <span class="min-w-0">
+                <span class="block text-body font-semibold text-on-surface">{{ $t(row.label) }}</span>
+                <span class="block truncate text-footnote text-on-surface-secondary">{{ row.value }}</span>
+              </span>
+            </div>
+          </div>
+        </section>
 
-        <Ripple
-          as="button"
-          type="button"
-          data-action="save-log"
-          class="cursor-pointer text-on-surface bg-surface-container mb-4 p-4 py-5 rounded-xl w-full text-left"
-          @click="saveLogOpen = true"
-        >
-          <h2 class="text-sm font-medium px-2 mb-1 relative z-10">{{ t('saveLogTitle') }}</h2>
-          <p class="text-sm text-on-surface-variant px-2 mb-1 relative z-10">{{ t('saveLogDesc') }}</p>
-        </Ripple>
+        <section data-info-group="system">
+          <h2 class="px-3 pb-2 text-footnote font-medium text-on-surface-secondary">
+            {{ $t('homeSystemGroup') }}
+          </h2>
+          <div class="divide-y divide-divider overflow-hidden rounded-[24px] bg-surface-container">
+            <div
+              v-for="row in systemRows"
+              :key="row.key"
+              class="flex items-center gap-3 px-4 py-3.5"
+              :data-info="row.key"
+            >
+              <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+                <component :is="row.icon" :size="20" />
+              </span>
+              <span class="min-w-0">
+                <span class="block text-body font-semibold text-on-surface">{{ $t(row.label) }}</span>
+                <span class="block truncate text-footnote text-on-surface-secondary">{{ row.value }}</span>
+              </span>
+            </div>
+          </div>
+        </section>
+
+        <div class="divide-y divide-divider overflow-hidden rounded-[24px] bg-surface-container">
+          <Ripple
+            as="button"
+            type="button"
+            :data-external-url="SUPPORT_URL"
+            class="flex w-full items-center gap-3 px-4 py-3.5 text-left"
+            @click="openSupport"
+          >
+            <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+              <StarIcon :size="20" />
+            </span>
+            <span class="min-w-0 flex-1">
+              <span class="block text-body font-semibold text-on-surface">{{ $t('supportTitle') }}</span>
+              <span class="block text-footnote text-on-surface-secondary">{{ $t('supportDesc') }}</span>
+            </span>
+            <ChevronRightIcon :size="20" class="shrink-0 text-on-surface-variant-actions rtl:rotate-180" />
+          </Ripple>
+
+          <Ripple
+            as="button"
+            type="button"
+            data-action="save-log"
+            class="flex w-full items-center gap-3 px-4 py-3.5 text-left"
+            @click="saveLogOpen = true"
+          >
+            <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+              <ContentSaveIcon :size="20" />
+            </span>
+            <span class="min-w-0 flex-1">
+              <span class="block text-body font-semibold text-on-surface">{{ $t('saveLogTitle') }}</span>
+              <span class="block text-footnote text-on-surface-secondary">{{ $t('saveLogDesc') }}</span>
+            </span>
+            <ChevronRightIcon :size="20" class="shrink-0 text-on-surface-variant-actions rtl:rotate-180" />
+          </Ripple>
+        </div>
       </div>
     </div>
 
     <SaveLogModal :open="saveLogOpen" @close="saveLogOpen = false" />
-  </div>
+  </section>
 </template>
 
 <script setup>
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { toast } from '../services/ksuBridge.js'
-import { SUPPORT_URL, openUrl } from '../services/androidIntents.js'
-import { usePreferencesStore } from '../stores/preferences.js'
-import { useThermalStore } from '../stores/thermal.js'
 import Ripple from '../components/Ripple.vue'
 import SaveLogModal from '../components/SaveLogModal.vue'
-import StarIcon from '../components/icons/Star.vue'
-import StarlyGear from '../components/icons/StarlyGear.vue'
+import TopAppBar from '../components/TopAppBar.vue'
 import AndroidIcon from '../components/icons/Android.vue'
+import CheckCircleIcon from '../components/icons/CheckCircle.vue'
+import ChevronRightIcon from '../components/icons/ChevronRight.vue'
 import ChipsetIcon from '../components/icons/Chipset.vue'
 import ConsoleIcon from '../components/icons/Console.vue'
+import ContentSaveIcon from '../components/icons/ContentSave.vue'
+import NoEntryIcon from '../components/icons/NoEntry.vue'
+import StarIcon from '../components/icons/Star.vue'
+import StarlyGearIcon from '../components/icons/StarlyGear.vue'
+import { SUPPORT_URL, openUrl } from '../services/androidIntents.js'
+import { toast } from '../services/ksuBridge.js'
+import { useThermalStore } from '../stores/thermal.js'
 
 const { t } = useI18n()
 const thermal = useThermalStore()
-const preferences = usePreferencesStore()
 const saveLogOpen = ref(false)
-
-const avatarSrc = `${import.meta.env.BASE_URL}assets/shit.jpg`
-
-const infoRows = [
-  { key: 'version', label: 'infoVersionTitle', icon: StarIcon },
-  { key: 'model', label: 'infoDeviceTitle', icon: StarlyGear },
-  { key: 'android', label: 'infoAndroidTitle', icon: AndroidIcon },
-  { key: 'chipset', label: 'infoChipsetTitle', icon: ChipsetIcon },
-  { key: 'kernel', label: 'infoKernelTitle', icon: ConsoleIcon },
-]
 
 const statusLabel = computed(() => {
   if (thermal.loading) return t('loading')
@@ -102,24 +141,32 @@ const statusLabel = computed(() => {
   return t('statusDisabled')
 })
 
+const statusTone = computed(() => {
+  if (thermal.status === 'Horny' && !thermal.loading) return 'active'
+  if (thermal.status === 'NotHorny' || thermal.loading) return 'balanced'
+  return 'disabled'
+})
+
+const statusIcon = computed(() => (statusTone.value === 'active' ? CheckCircleIcon : NoEntryIcon))
+const modeLabel = computed(() => t(thermal.mode === 'static' ? 'modeStatic' : 'modeAutomatic'))
 const pidLabel = computed(() => (thermal.pid ? `PID: ${thermal.pid}` : 'PID: NULL'))
+
+const infoRows = computed(() => [
+  { key: 'model', label: 'infoDeviceTitle', value: thermal.deviceInfo?.model || 'Unknown', icon: StarlyGearIcon, group: 'device' },
+  { key: 'android', label: 'infoAndroidTitle', value: thermal.deviceInfo?.android || 'Unknown', icon: AndroidIcon, group: 'device' },
+  { key: 'chipset', label: 'infoChipsetTitle', value: thermal.deviceInfo?.chipset || 'Unknown', icon: ChipsetIcon, group: 'device' },
+  { key: 'version', label: 'infoVersionTitle', value: thermal.deviceInfo?.version || 'Unknown', icon: StarIcon, group: 'system' },
+  { key: 'kernel', label: 'infoKernelTitle', value: thermal.deviceInfo?.kernel || 'Unknown', icon: ConsoleIcon, group: 'system' },
+])
+
+const deviceRows = computed(() => infoRows.value.filter((row) => row.group === 'device'))
+const systemRows = computed(() => infoRows.value.filter((row) => row.group === 'system'))
 
 async function openSupport() {
   try {
     await openUrl(SUPPORT_URL)
   } catch (error) {
-    toast(`${t('toastFailed')}: ${error?.message || ''}`)
-  }
-}
-
-function recoverBanner() {
-  if (!preferences.bannerIsCustom) return
-  try {
-    const cached = globalThis.localStorage?.getItem('licking_banner_data')
-    if (cached && preferences.bannerSrc !== cached) preferences.setBanner(cached, true)
-    else preferences.setBanner('./assets/banner.jpg', false)
-  } catch {
-    preferences.setBanner('./assets/banner.jpg', false)
+    toast(`${t('toastFailed')}: ${error?.message || error}`)
   }
 }
 </script>

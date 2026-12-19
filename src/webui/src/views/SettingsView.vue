@@ -1,157 +1,523 @@
 <template>
-  <section class="page h-full flex flex-col overflow-hidden bg-surface">
-    <div class="sticky top-0 z-10 bg-background">
-      <div class="max-w-3xl mx-auto p-5 pb-3">
-        <div class="flex justify-between items-center text-on-surface">
-          <h1 class="text-xl font-semibold">{{ $t('navSettings') }}</h1>
-        </div>
-      </div>
-    </div>
+  <section class="page flex h-full flex-col overflow-hidden bg-surface">
+    <TopAppBar :title="$t('navSettings')" large />
 
     <div
       ref="scrollContainer"
-      class="scrollbar-hidden pb-safe-nav flex-1 min-h-0 overflow-y-scroll"
+      class="scrollbar-hidden flex-1 min-h-0 overflow-y-scroll px-4 pb-safe-nav"
       @pointerdown.capture="captureScrollPosition"
       @focusin="restoreScrollPosition"
     >
-      <div class="max-w-3xl mx-auto p-5 py-1">
-        <h2 class="px-4 py-2 mb-1 text-sm font-medium text-on-surface-variant">
-          {{ $t('asSectionPref') }}
-        </h2>
-        <div class="space-y-1.5 mb-4">
-          <div v-for="item in preferenceItems" :key="item.to" class="md3-list">
-            <RouterLink :to="item.to" class="md3-list-item block">
-              <div class="flex items-center justify-between px-5 py-4">
-                <div class="flex items-center gap-4 min-w-0">
-                  <div
-                    class="w-10 h-10 rounded-full bg-primary-container flex items-center justify-center shrink-0"
-                  >
-                    <component :is="item.icon" class="w-5 h-5 text-on-primary-container" />
-                  </div>
-                  <div class="min-w-0">
-                    <h3 class="text-sm font-medium text-on-surface">{{ $t(item.title) }}</h3>
-                    <p class="text-xs text-on-surface-variant mt-1 line-clamp-2">
-                      {{ $t(item.description) }}
-                    </p>
-                  </div>
-                </div>
-                <div
-                  class="w-7 h-7 rounded-full bg-surface-dim flex items-center justify-center shrink-0 ms-3"
+      <div class="mx-auto max-w-3xl space-y-5 pb-6">
+        <!-- Thermal tweaks -->
+        <section>
+          <h2 class="px-3 pb-2 text-footnote font-medium text-on-surface-secondary">
+            {{ $t('thermalConfig') }}
+          </h2>
+          <div class="divide-y divide-divider overflow-hidden rounded-[20px] bg-surface-container">
+            <div
+              class="flex items-center justify-between gap-4 px-4 py-3.5"
+              data-setting="aggressive"
+            >
+              <div class="flex min-w-0 items-center gap-2">
+                <span class="text-body text-on-surface">{{ $t('aggMode') }}</span>
+                <button
+                  type="button"
+                  class="text-on-surface-variant-actions"
+                  :aria-label="$t('infoModals.aggressive.title')"
+                  @click="showInfo('aggressive')"
                 >
-                  <ChevronRightIcon class="text-on-surface-variant" :size="22" />
-                </div>
+                  <InformationOutlineIcon :size="18" />
+                </button>
               </div>
-            </RouterLink>
-          </div>
-        </div>
+              <ToggleSwitch
+                :model-value="thermal.hal"
+                :label="$t('aggMode')"
+                @update:model-value="updateConfig('HAL', $event, 'hal')"
+              />
+            </div>
 
-        <h2 class="px-4 py-2 mb-1 text-sm font-medium text-on-surface-variant">
-          {{ $t('settingsSectionOthers') }}
-        </h2>
-        <div class="space-y-1.5 mb-4">
-          <div class="md3-list">
+            <div
+              v-if="thermal.hal"
+              class="flex items-center justify-between gap-4 px-4 py-3.5"
+              data-setting="disable-hal"
+            >
+              <div class="flex min-w-0 items-center gap-2">
+                <span class="text-body text-on-surface">{{ $t('disableHal') }}</span>
+                <button
+                  type="button"
+                  class="text-on-surface-variant-actions"
+                  :aria-label="$t('infoModals.disableHal.title')"
+                  @click="showInfo('disableHal')"
+                >
+                  <InformationOutlineIcon :size="18" />
+                </button>
+              </div>
+              <ToggleSwitch
+                :model-value="thermal.aggHal"
+                :label="$t('disableHal')"
+                @update:model-value="updateConfig('AggHal', $event, 'aggHal')"
+              />
+            </div>
+
+            <div
+              class="flex items-center justify-between gap-4 px-4 py-3.5"
+              data-setting="disable-panic"
+            >
+              <div class="flex min-w-0 items-center gap-2">
+                <span class="text-body text-on-surface">{{ $t('disablePanic') }}</span>
+                <button
+                  type="button"
+                  class="text-on-surface-variant-actions"
+                  :aria-label="$t('infoModals.kernelPanic.title')"
+                  @click="showInfo('kernelPanic')"
+                >
+                  <InformationOutlineIcon :size="18" />
+                </button>
+              </div>
+              <ToggleSwitch
+                :model-value="thermal.disablePanic"
+                :label="$t('disablePanic')"
+                @update:model-value="updatePanic"
+              />
+            </div>
+
+            <div
+              v-if="thermal.fastChargeSupported && thermal.mode === 'automatic'"
+              class="flex items-center justify-between gap-4 px-4 py-3.5"
+              data-setting="fast-charge"
+            >
+              <div class="flex min-w-0 items-center gap-2">
+                <span class="text-body text-on-surface">{{ $t('fastCharge') }}</span>
+                <button
+                  type="button"
+                  class="text-on-surface-variant-actions"
+                  :aria-label="$t('infoModals.fastCharge.title')"
+                  @click="showInfo('fastCharge')"
+                >
+                  <InformationOutlineIcon :size="18" />
+                </button>
+              </div>
+              <ToggleSwitch
+                :model-value="thermal.charge"
+                :label="$t('fastCharge')"
+                @update:model-value="updateConfig('Charge', $event, 'charge')"
+              />
+            </div>
+          </div>
+          <p class="mt-2 px-3 text-footnote leading-relaxed text-on-surface-secondary">
+            {{ $t('settingsThermalNote') }}
+          </p>
+        </section>
+
+        <!-- Mode & Zone -->
+        <section>
+          <h2 class="px-3 pb-2 text-footnote font-medium text-on-surface-secondary">
+            {{ $t('settingsModeZoneTitle') }}
+          </h2>
+          <div class="divide-y divide-divider overflow-hidden rounded-[20px] bg-surface-container">
+            <div class="space-y-3 px-4 py-3.5" data-setting="operation-mode">
+              <div class="flex items-center gap-2">
+                <h3 class="text-body text-on-surface">{{ $t('opMode') }}</h3>
+                <button
+                  type="button"
+                  class="text-on-surface-variant-actions"
+                  :aria-label="$t('infoModals.modeOptions.title')"
+                  @click="showInfo('modeOptions')"
+                >
+                  <InformationOutlineIcon :size="18" />
+                </button>
+              </div>
+              <div class="space-y-3" role="radiogroup" :aria-label="$t('opMode')">
+                <RadioButton
+                  name="operation-mode"
+                  value="automatic"
+                  :model-value="thermal.mode"
+                  :label="$t('modeAutomatic')"
+                  @update:model-value="updateMode"
+                />
+                <RadioButton
+                  name="operation-mode"
+                  value="static"
+                  :model-value="thermal.mode"
+                  :label="$t('modeStatic')"
+                  @update:model-value="updateMode"
+                />
+              </div>
+            </div>
+
+            <div class="space-y-3 px-4 py-3.5" data-setting="thermal-zone">
+              <div class="flex items-center gap-2">
+                <h3 class="text-body text-on-surface">{{ $t('thermZone') }}</h3>
+                <button
+                  type="button"
+                  class="text-on-surface-variant-actions"
+                  :aria-label="$t('infoModals.thermalZone.title')"
+                  @click="showInfo('thermalZone')"
+                >
+                  <InformationOutlineIcon :size="18" />
+                </button>
+              </div>
+              <div class="space-y-3" role="radiogroup" :aria-label="$t('thermZone')">
+                <RadioButton
+                  name="thermal-zone"
+                  value="1"
+                  :model-value="thermal.zone"
+                  :label="$t('zoneKill')"
+                  @update:model-value="updateZone"
+                />
+                <RadioButton
+                  name="thermal-zone"
+                  value="0"
+                  :model-value="thermal.zone"
+                  :label="$t('zoneSpoof')"
+                  @update:model-value="updateZone"
+                />
+              </div>
+            </div>
+
+            <div
+              v-if="thermal.zone !== '1'"
+              class="space-y-3 px-4 py-3.5"
+              data-setting="thermal-policy"
+            >
+              <div class="flex items-center gap-2">
+                <h3 class="text-body text-on-surface">{{ $t('thermPolicy') }}</h3>
+                <button
+                  type="button"
+                  class="text-on-surface-variant-actions"
+                  :aria-label="$t('infoModals.zonePolicy.title')"
+                  @click="showInfo('zonePolicy')"
+                >
+                  <InformationOutlineIcon :size="18" />
+                </button>
+              </div>
+              <div class="space-y-3" role="radiogroup" :aria-label="$t('thermPolicy')">
+                <RadioButton
+                  v-for="policy in policyOptions"
+                  :key="policy"
+                  name="thermal-policy"
+                  :value="policy"
+                  :model-value="thermal.currentPolicy"
+                  :label="policy"
+                  @update:model-value="updatePolicy"
+                />
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Appearance -->
+        <section data-setting="appearance">
+          <h2 class="px-3 pb-2 text-footnote font-medium text-on-surface-secondary">
+            {{ $t('setSectionAppearance') }}
+          </h2>
+          <div class="divide-y divide-divider overflow-hidden rounded-[20px] bg-surface-container">
+            <div class="flex items-center justify-between gap-4 px-4 py-3.5" data-setting="monet">
+              <div class="min-w-0">
+                <p class="text-body text-on-surface">{{ $t('setMonet') }}</p>
+                <p class="text-footnote text-on-surface-secondary">{{ $t('setMonetDesc') }}</p>
+              </div>
+              <ToggleSwitch
+                :model-value="preferences.monetEnabled"
+                :label="$t('setMonet')"
+                @update:model-value="setMonet"
+              />
+            </div>
+
+            <div class="flex items-center justify-between gap-4 px-4 py-3.5" data-setting="blur">
+              <div class="min-w-0">
+                <p class="text-body text-on-surface">{{ $t('setBlur') }}</p>
+                <p class="text-footnote text-on-surface-secondary">{{ $t('setBlurDesc') }}</p>
+              </div>
+              <ToggleSwitch
+                :model-value="preferences.blurMode !== 'off'"
+                :label="$t('setBlur')"
+                @update:model-value="setBlurEnabled"
+              />
+            </div>
+
+            <div
+              v-if="preferences.blurMode !== 'off'"
+              class="space-y-3 px-4 py-3.5"
+              data-setting="blur-mode"
+            >
+              <h3 class="text-body text-on-surface">{{ $t('setBlurMode') }}</h3>
+              <div class="space-y-3" role="radiogroup" :aria-label="$t('setBlurMode')">
+                <RadioButton
+                  name="blur-mode"
+                  value="gaussian"
+                  :model-value="preferences.blurMode"
+                  :label="$t('blurGaussian')"
+                  @update:model-value="preferences.setBlurMode"
+                />
+                <RadioButton
+                  name="blur-mode"
+                  value="progressive"
+                  :model-value="preferences.blurMode"
+                  :label="$t('blurProgressive')"
+                  @update:model-value="preferences.setBlurMode"
+                />
+              </div>
+            </div>
+
+            <div
+              class="flex items-center justify-between gap-4 px-4 py-3.5"
+              data-setting="fullscreen"
+            >
+              <div class="min-w-0">
+                <p class="text-body text-on-surface">{{ $t('setFullscreen') }}</p>
+                <p class="text-footnote text-on-surface-secondary">{{ $t('setFullscreenDesc') }}</p>
+              </div>
+              <ToggleSwitch
+                :model-value="preferences.fullscreen"
+                :label="$t('setFullscreen')"
+                @update:model-value="preferences.setFullscreen"
+              />
+            </div>
+          </div>
+        </section>
+
+        <!-- Language -->
+        <section>
+          <h2 class="px-3 pb-2 text-footnote font-medium text-on-surface-secondary">
+            {{ $t('setLang') }}
+          </h2>
+          <div
+            class="divide-y divide-divider overflow-hidden rounded-[20px] bg-surface-container"
+            data-setting="language"
+          >
+            <div v-for="option in languageOptions" :key="option.value" class="px-4 py-3.5">
+              <RadioButton
+                name="language"
+                :value="option.value"
+                :model-value="preferences.language"
+                :label="option.label"
+                @update:model-value="preferences.setLanguage"
+              />
+            </div>
+          </div>
+        </section>
+
+        <!-- Others -->
+        <section data-setting="developer">
+          <h2 class="px-3 pb-2 text-footnote font-medium text-on-surface-secondary">
+            {{ $t('settingsSectionOthers') }}
+          </h2>
+          <div class="divide-y divide-divider overflow-hidden rounded-[20px] bg-surface-container">
+            <Ripple
+              as="button"
+              type="button"
+              :data-external-url="SUPPORT_URL"
+              class="flex w-full items-center gap-3 px-4 py-3.5 text-left"
+              @click="openLink(SUPPORT_URL)"
+            >
+              <span
+                class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary"
+              >
+                <StarIcon :size="18" />
+              </span>
+              <span class="min-w-0 flex-1">
+                <span class="block text-body font-medium text-on-surface">{{ $t('supportTitle') }}</span>
+                <span class="block text-footnote text-on-surface-secondary">{{ $t('supportDesc') }}</span>
+              </span>
+              <ChevronRightIcon
+                :size="20"
+                class="shrink-0 text-on-surface-variant-actions rtl:rotate-180"
+              />
+            </Ripple>
+
             <Ripple
               as="button"
               type="button"
               data-action="save-log"
-              class="md3-list-item block w-full text-left"
+              class="flex w-full items-center gap-3 px-4 py-3.5 text-left"
               @click="saveLogOpen = true"
             >
-              <div class="flex items-center justify-between px-5 py-4">
-                <div class="flex items-center gap-4 min-w-0">
-                  <div
-                    class="w-10 h-10 rounded-full bg-primary-container flex items-center justify-center shrink-0"
-                  >
-                    <ContentSaveIcon class="w-5 h-5 text-on-primary-container" />
-                  </div>
-                  <div class="min-w-0">
-                    <h3 class="text-sm font-medium text-on-surface">{{ $t('saveLogTitle') }}</h3>
-                    <p class="text-xs text-on-surface-variant mt-1 line-clamp-2">
-                      {{ $t('saveLogDesc') }}
-                    </p>
-                  </div>
-                </div>
-                <div
-                  class="w-7 h-7 rounded-full bg-surface-dim flex items-center justify-center shrink-0 ms-3"
-                >
-                  <ChevronRightIcon class="text-on-surface-variant" :size="22" />
-                </div>
-              </div>
+              <span
+                class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary"
+              >
+                <ContentSaveIcon :size="18" />
+              </span>
+              <span class="min-w-0 flex-1">
+                <span class="block text-body font-medium text-on-surface">{{ $t('saveLogTitle') }}</span>
+                <span class="block text-footnote text-on-surface-secondary">{{ $t('saveLogDesc') }}</span>
+              </span>
+              <ChevronRightIcon
+                :size="20"
+                class="shrink-0 text-on-surface-variant-actions rtl:rotate-180"
+              />
             </Ripple>
+
+            <a
+              :href="GITHUB_URL"
+              :data-external-url="GITHUB_URL"
+              class="pressable flex w-full items-center gap-3 px-4 py-3.5"
+              @click.prevent="openLink(GITHUB_URL)"
+            >
+              <span
+                class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary"
+              >
+                <StarIcon :size="18" />
+              </span>
+              <span class="min-w-0 flex-1">
+                <span class="block text-body font-medium text-on-surface">GitHub</span>
+                <span class="block truncate text-footnote text-on-surface-secondary">
+                  github.com/fuckyoustan
+                </span>
+              </span>
+              <ChevronRightIcon
+                :size="20"
+                class="shrink-0 text-on-surface-variant-actions rtl:rotate-180"
+              />
+            </a>
+
+            <a
+              :href="TELEGRAM_URL"
+              :data-external-url="TELEGRAM_URL"
+              class="pressable flex w-full items-center gap-3 px-4 py-3.5"
+              @click.prevent="openLink(TELEGRAM_URL)"
+            >
+              <span
+                class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary"
+              >
+                <OpenInNewIcon :size="18" />
+              </span>
+              <span class="min-w-0 flex-1">
+                <span class="block text-body font-medium text-on-surface">Telegram</span>
+                <span class="block truncate text-footnote text-on-surface-secondary">
+                  @EverythingAboutArchive
+                </span>
+              </span>
+              <ChevronRightIcon
+                :size="20"
+                class="shrink-0 text-on-surface-variant-actions rtl:rotate-180"
+              />
+            </a>
           </div>
 
-          <div class="md3-list">
-            <RouterLink to="/settings/developer" class="md3-list-item block">
-              <div class="flex items-center justify-between px-5 py-4">
-                <div class="flex items-center gap-4 min-w-0">
-                  <div
-                    class="w-10 h-10 rounded-full bg-primary-container flex items-center justify-center shrink-0"
-                  >
-                    <ConsoleIcon class="w-5 h-5 text-on-primary-container" />
-                  </div>
-                  <div class="min-w-0">
-                    <h3 class="text-sm font-medium text-on-surface">{{ $t('setSectionDev') }}</h3>
-                    <p class="text-xs text-on-surface-variant mt-1 line-clamp-2">
-                      {{ $t('settingsDeveloperDesc') }}
-                    </p>
-                  </div>
-                </div>
-                <div
-                  class="w-7 h-7 rounded-full bg-surface-dim flex items-center justify-center shrink-0 ms-3"
-                >
-                  <ChevronRightIcon class="text-on-surface-variant" :size="22" />
-                </div>
-              </div>
-            </RouterLink>
+          <div class="mt-2 flex items-center gap-4 rounded-[20px] bg-surface-container p-4">
+            <img :src="avatarSrc" alt="" class="h-14 w-14 shrink-0 rounded-full object-cover" />
+            <div class="min-w-0">
+              <p class="text-title4 text-on-surface">@fuckyoustan</p>
+              <p class="text-body2 text-on-surface-secondary">{{ $t('devDescFull') }}</p>
+            </div>
           </div>
-        </div>
+        </section>
       </div>
     </div>
 
     <SaveLogModal :open="saveLogOpen" @close="saveLogOpen = false" />
+    <InfoDialog :item="infoItem" :close-label="$t('btnGotIt')" @close="infoItem = null" />
   </section>
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import InfoDialog from '../components/InfoDialog.vue'
+import RadioButton from '../components/RadioButton.vue'
 import Ripple from '../components/Ripple.vue'
 import SaveLogModal from '../components/SaveLogModal.vue'
-import { useScrollRetention } from '../composables/useScrollRetention.js'
+import ToggleSwitch from '../components/ToggleSwitch.vue'
+import TopAppBar from '../components/TopAppBar.vue'
 import ChevronRightIcon from '../components/icons/ChevronRight.vue'
-import ConsoleIcon from '../components/icons/Console.vue'
 import ContentSaveIcon from '../components/icons/ContentSave.vue'
-import FeatherIcon from '../components/icons/Feather.vue'
-import LanguageIcon from '../components/icons/Language.vue'
+import InformationOutlineIcon from '../components/icons/InformationOutline.vue'
+import OpenInNewIcon from '../components/icons/OpenInNew.vue'
 import StarIcon from '../components/icons/Star.vue'
-import TuneIcon from '../components/icons/Tune.vue'
+import { useScrollRetention } from '../composables/useScrollRetention.js'
+import { GITHUB_URL, SUPPORT_URL, TELEGRAM_URL, openUrl } from '../services/androidIntents.js'
+import { toast } from '../services/ksuBridge.js'
+import { usePreferencesStore } from '../stores/preferences.js'
+import { useThermalStore } from '../stores/thermal.js'
 
-const preferenceItems = [
-  {
-    to: '/settings/thermal',
-    icon: FeatherIcon,
-    title: 'settingsThermalTitle',
-    description: 'settingsThermalDesc',
-  },
-  {
-    to: '/settings/mode-zone',
-    icon: TuneIcon,
-    title: 'settingsModeZoneTitle',
-    description: 'settingsModeZoneDesc',
-  },
-  {
-    to: '/settings/appearance',
-    icon: StarIcon,
-    title: 'setSectionAppearance',
-    description: 'settingsAppearanceDesc',
-  },
-  {
-    to: '/settings/language',
-    icon: LanguageIcon,
-    title: 'setLang',
-    description: 'settingsLanguageDesc',
-  },
-]
+const { t } = useI18n()
+const thermal = useThermalStore()
+const preferences = usePreferencesStore()
+const { scrollContainer, captureScrollPosition, restoreScrollPosition } = useScrollRetention()
 
 const saveLogOpen = ref(false)
-const { scrollContainer, captureScrollPosition, restoreScrollPosition } = useScrollRetention()
+const infoItem = ref(null)
+  const avatarSrc = `${import.meta.env.BASE_URL}assets/shit.jpg`
+
+const languageOptions = [
+  { value: 'en', label: 'English' },
+  { value: 'id', label: 'Bahasa Indonesia' },
+  { value: 'ja', label: '日本語' },
+  { value: 'jv', label: 'Basa Jawa' },
+]
+
+const policyOptions = computed(() =>
+  thermal.policyOptions.length ? thermal.policyOptions : ['stepwise'],
+)
+
+async function updateConfig(key, enabled, stateKey) {
+  try {
+    await thermal.setConfig(key, enabled ? '1' : '0', stateKey)
+    toast(t('toastSaved'))
+  } catch (error) {
+    toast(`${t('toastFailed')}: ${error?.message || error}`)
+  }
+}
+
+async function updatePanic(enabled) {
+  try {
+    await thermal.setPanicDisabled(enabled)
+    toast(t('toastSaved'))
+  } catch (error) {
+    toast(`${t('toastFailed')}: ${error?.message || error}`)
+  }
+}
+
+async function updateMode(mode) {
+  try {
+    await thermal.setMode(mode)
+    toast(t('toastSaved'))
+  } catch (error) {
+    toast(`${t('toastFailed')}: ${error?.message || error}`)
+  }
+}
+
+async function updateZone(zone) {
+  try {
+    await thermal.setConfig('ZONE', zone, 'zone')
+    toast(t('toastSaved'))
+  } catch (error) {
+    toast(`${t('toastFailed')}: ${error?.message || error}`)
+  }
+}
+
+async function updatePolicy(policy) {
+  try {
+    await thermal.setZonePolicy(thermal.zone, policy)
+    toast(t('toastPolicyUpdated'))
+  } catch (error) {
+    toast(`${t('toastFailed')}: ${error?.message || error}`)
+  }
+}
+
+function setMonet(enabled) {
+  preferences.setMonetEnabled(enabled)
+  toast(t(enabled ? 'toastMonetOn' : 'toastMonetOff'))
+}
+
+function setBlurEnabled(enabled) {
+  preferences.setBlurMode(enabled ? 'gaussian' : 'off')
+}
+
+async function openLink(url) {
+  try {
+    await openUrl(url)
+  } catch (error) {
+    toast(`${t('toastFailed')}: ${error?.message || error}`)
+  }
+}
+
+function showInfo(key) {
+  infoItem.value = {
+    title: t(`infoModals.${key}.title`),
+    text: t(`infoModals.${key}.text`),
+  }
+}
 </script>

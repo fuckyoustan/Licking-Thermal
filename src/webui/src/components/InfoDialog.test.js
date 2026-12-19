@@ -11,9 +11,19 @@ describe('InfoDialog', () => {
     })
     const html = await renderToString(app)
 
-    expect(html).toContain('class="info-dialog-overlay"')
     expect(html).toContain('role="dialog"')
     expect(html).toContain('aria-modal="true"')
+    expect(html).toContain('aria-labelledby="info-dialog-title"')
+    expect(html).toContain('bg-dim')
+    expect(html).toContain('Details')
+    expect(html).toContain('More information')
+    expect(html).toContain('Close')
     expect(html).not.toContain('<dialog')
+  })
+
+  it('renders nothing when no item is active', async () => {
+    const app = createSSRApp(InfoDialog, { item: null })
+    const html = await renderToString(app)
+    expect(html).not.toContain('role="dialog"')
   })
 })

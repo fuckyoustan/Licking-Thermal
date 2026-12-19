@@ -1,9 +1,6 @@
 import { defineStore } from 'pinia'
 import { fullScreen, toast } from '../services/ksuBridge.js'
-import { loadCustomBanner, resetCustomBanner, saveCustomBanner } from '../services/bannerRepository.js'
 import { i18n, loadLocale, supportedLanguages } from '../i18n/index.js'
-
-const DEFAULT_BANNER = './assets/banner.jpg'
 
 function readStorage(key) {
   try {
@@ -47,8 +44,6 @@ export const usePreferencesStore = defineStore('preferences', {
     monetEnabled: false,
     blurMode: 'off',
     fullscreen: false,
-    bannerSrc: DEFAULT_BANNER,
-    bannerIsCustom: false,
   }),
   actions: {
     async load() {
@@ -57,19 +52,6 @@ export const usePreferencesStore = defineStore('preferences', {
       this.monetEnabled = readStorage('licking_monet') === '1'
       const savedBlur = readStorage('licking_blur')
       this.blurMode = savedBlur === 'gaussian' || savedBlur === 'progressive' ? savedBlur : 'off'
-      this.bannerIsCustom = readStorage('licking_banner_custom') === '1'
-      this.bannerSrc = this.bannerIsCustom
-        ? readStorage('licking_banner_data') || DEFAULT_BANNER
-        : DEFAULT_BANNER
-      try {
-        const banner = await loadCustomBanner()
-        if (banner) {
-          this.bannerSrc = banner.src || DEFAULT_BANNER
-          this.bannerIsCustom = Boolean(banner.isCustom)
-        }
-      } catch {
-        // Preserve the localStorage/default fallback if module files are unavailable.
-      }
       applyMonet(this.monetEnabled)
       applyBlur(this.blurMode)
 
@@ -114,23 +96,5 @@ export const usePreferencesStore = defineStore('preferences', {
       }
     },
 
-    setBanner(src, isCustom = true) {
-      this.bannerSrc = src || DEFAULT_BANNER
-      this.bannerIsCustom = Boolean(isCustom)
-    },
-
-    async saveBanner(file) {
-      const result = await saveCustomBanner(file)
-      if (result.src) this.setBanner(result.src, true)
-      if (result.error) toast(i18n.global.t(result.error))
-      else toast(i18n.global.t('bannerSaved'))
-      return result
-    },
-
-    async resetBanner() {
-      const banner = await resetCustomBanner()
-      this.setBanner(banner?.src || DEFAULT_BANNER, banner?.isCustom || false)
-      toast(i18n.global.t('bannerReset'))
-    },
   },
 })

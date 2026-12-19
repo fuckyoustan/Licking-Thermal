@@ -9,28 +9,28 @@
     <div class="px-4 pb-2">
       <div v-if="status === 'loading'" class="flex flex-col items-center gap-3 py-4 text-center">
         <LoadingSpinner :size="40" class="text-primary" />
-        <p class="text-sm text-on-surface-variant">{{ t('saveLogExporting') }}</p>
+        <p class="text-body2 text-on-surface-secondary">{{ t('saveLogExporting') }}</p>
       </div>
 
       <div v-else-if="status === 'success'" class="flex flex-col items-center gap-3 py-2 text-center">
         <CheckCircle :size="48" class="text-primary" />
-        <p class="text-sm font-medium text-on-surface">{{ t('saveLogSuccess') }}</p>
-        <code class="text-xs break-all text-on-surface-variant bg-surface-container-low px-4 py-3 rounded-xl w-full">{{
-          LOG_DESTINATION_PATH
-        }}</code>
+        <p class="text-body font-medium text-on-surface">{{ t('saveLogSuccess') }}</p>
+        <code
+          class="w-full break-all rounded-xl bg-surface-container px-4 py-3 text-caption text-on-surface-secondary"
+        >{{ LOG_DESTINATION_PATH }}</code>
       </div>
 
       <div v-else-if="status === 'error'" class="flex flex-col items-center gap-3 py-2 text-center">
         <ErrorIcon :size="48" class="text-error" />
-        <p class="text-sm font-medium text-on-surface">{{ failureTitle }}</p>
-        <p v-if="error" class="text-xs break-all text-on-surface-variant">{{ error }}</p>
+        <p class="text-body font-medium text-on-surface">{{ failureTitle }}</p>
+        <p v-if="error" class="break-all text-footnote text-on-surface-secondary">{{ error }}</p>
       </div>
     </div>
 
     <template v-if="status === 'success' || status === 'error'" #actions>
       <button
         type="button"
-        class="px-4 py-2 text-sm font-medium text-primary hover:bg-primary/10 rounded-full transition-colors"
+        class="rounded-full px-5 py-2 text-subtitle text-primary transition-colors hover:bg-primary/10"
         @click="emit('close')"
       >
         {{ t('btnClose') }}

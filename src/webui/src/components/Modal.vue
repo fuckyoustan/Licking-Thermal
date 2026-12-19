@@ -3,7 +3,7 @@
     <div
       v-if="open"
       ref="overlayElement"
-      class="fixed inset-0 z-60 flex items-center justify-center bg-black/50 p-4"
+      class="fixed inset-0 z-60 flex items-center justify-center bg-dim p-4"
       role="dialog"
       aria-modal="true"
       :aria-labelledby="labelledBy || undefined"
@@ -12,15 +12,15 @@
       @keydown="handleKeydown"
     >
       <div
-        class="bg-surface rounded-2xl w-full max-w-md max-h-[80vh] flex flex-col overflow-hidden modal-container shadow-xl mx-3"
+        class="modal-container mx-3 flex max-h-[80vh] w-full max-w-md flex-col overflow-hidden rounded-[28px] bg-surface-container-high shadow-xl"
         @click.stop
       >
-        <div v-if="title || $slots.header" class="p-6 pb-4 border-b border-outline-variant/0">
+        <div v-if="title || $slots.header" class="px-6 pb-2 pt-6">
           <slot name="header">
-            <h2 :id="labelledBy || undefined" class="text-2xl font-normal text-on-surface">
+            <h2 :id="labelledBy || undefined" class="text-title4 text-on-background">
               {{ title }}
             </h2>
-            <p v-if="description" class="mt-2 text-sm text-on-surface-variant">
+            <p v-if="description" class="mt-1 text-body2 text-on-surface-secondary">
               {{ description }}
             </p>
           </slot>
@@ -30,7 +30,7 @@
           <slot />
         </div>
 
-        <div v-if="$slots.actions" class="p-6 pt-4 flex justify-end gap-2">
+        <div v-if="$slots.actions" class="flex justify-end gap-2 p-6 pt-4">
           <slot name="actions" />
         </div>
       </div>

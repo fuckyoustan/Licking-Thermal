@@ -1,9 +1,7 @@
 <template>
-  <div
-    class="app-shell copy-protected min-h-screen flex flex-col bg-background text-on-background overflow-hidden"
-  >
-    <main class="main-content flex-1 md:ml-20 overflow-hidden relative">
-      <RouterView v-slot="{ Component, route }">
+  <div class="app-shell copy-protected flex h-dvh flex-col overflow-hidden bg-surface text-on-background">
+    <main class="main-content relative flex-1 overflow-hidden md:ml-20">
+      <RouterView v-slot="{ Component }">
         <Transition :name="transitionName">
           <KeepAlive>
             <component :is="Component" :key="route.path" />
@@ -11,34 +9,52 @@
         </Transition>
       </RouterView>
     </main>
+
     <AppNavigation />
+
     <div
       v-if="!ready"
-      class="startup-scrim fixed inset-0 z-60 flex flex-col items-center justify-center gap-4 bg-background text-on-surface"
-      role="status"
-      aria-live="polite"
+      class="fixed inset-0 z-60 flex flex-col items-center justify-center gap-3 bg-background text-on-surface-secondary"
     >
       <LoadingSpinner :size="40" class="text-primary" />
-      <span class="text-sm text-on-surface-variant">{{ $t('loading') }}</span>
+      <p class="text-body2">{{ $t('loading') }}</p>
     </div>
   </div>
 </template>
 
 <script setup>
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { RouterView, useRoute } from 'vue-router'
+import AppNavigation from './AppNavigation.vue'
+import LoadingSpinner from './LoadingSpinner.vue'
 import { usePreferencesStore } from '../stores/preferences.js'
 import { useThermalStore } from '../stores/thermal.js'
 import { getPageTransition } from '../router/transitions.js'
-import AppNavigation from './AppNavigation.vue'
-import LoadingSpinner from './LoadingSpinner.vue'
 
 const route = useRoute()
 const thermal = useThermalStore()
 const preferences = usePreferencesStore()
+
 const ready = ref(false)
 const transitionName = ref('')
-let failsafe
+let failsafeTimer = null
+
+onMounted(async () => {
+  thermal.startStatusRefresh()
+  failsafeTimer = setTimeout(() => {
+    ready.value = true
+  }, 5000)
+
+  await Promise.allSettled([thermal.load(), preferences.load()])
+
+  if (failsafeTimer) clearTimeout(failsafeTimer)
+  ready.value = true
+})
+
+onBeforeUnmount(() => {
+  if (failsafeTimer) clearTimeout(failsafeTimer)
+  thermal.stopStatusRefresh()
+})
 
 watch(
   () => route.path,
@@ -46,19 +62,4 @@ watch(
     transitionName.value = getPageTransition(from, to)
   },
 )
-
-onMounted(async () => {
-  thermal.startStatusRefresh()
-  failsafe = window.setTimeout(() => {
-    ready.value = true
-  }, 5000)
-  await Promise.allSettled([thermal.load(), preferences.load()])
-  ready.value = true
-  window.clearTimeout(failsafe)
-})
-
-onBeforeUnmount(() => {
-  window.clearTimeout(failsafe)
-  thermal.stopStatusRefresh()
-})
 </script>
