@@ -134,7 +134,7 @@ fn display_cmd(cmd: &str, args: &[&str]) -> String {
 pub fn set_mode<P: AsRef<Path>>(p: P, mode: u32) {
     let path = p.as_ref();
     match fs::set_permissions(path, fs::Permissions::from_mode(mode)) {
-        Ok(_) => log("INFO", &format!("chmod {:o} {}", mode, path.display())),
+        Ok(_) => {}
         Err(e) => {
             record_operation_failure();
             log(
@@ -209,14 +209,10 @@ pub fn add_write_bit<P: AsRef<Path>>(p: P) {
 pub fn put<P: AsRef<Path>>(p: P, val: &str) {
     let path = p.as_ref();
     if !path.is_file() {
-        log(
-            "WARNING",
-            &format!("write {} = '{}' skipped: file not found", path.display(), val),
-        );
         return;
     }
     match fs::write(path, val) {
-        Ok(_) => log("INFO", &format!("write {} = '{}'", path.display(), val)),
+        Ok(_) => {}
         Err(e) => {
             record_operation_failure();
             log(
@@ -231,14 +227,10 @@ pub fn put<P: AsRef<Path>>(p: P, val: &str) {
 pub fn echo<P: AsRef<Path>>(p: P, val: &str) {
     let path = p.as_ref();
     if !path.is_file() {
-        log(
-            "WARNING",
-            &format!("echo {} = '{}' skipped: file not found", path.display(), val),
-        );
         return;
     }
     match fs::write(path, format!("{}\n", val)) {
-        Ok(_) => log("INFO", &format!("echo {} = '{}'", path.display(), val)),
+        Ok(_) => {}
         Err(e) => {
             record_operation_failure();
             log(
@@ -253,15 +245,11 @@ pub fn echo<P: AsRef<Path>>(p: P, val: &str) {
 pub fn put644<P: AsRef<Path>>(p: P, val: &str) {
     let path = p.as_ref();
     if !path.is_file() {
-        log(
-            "WARNING",
-            &format!("put644 {} = '{}' skipped: file not found", path.display(), val),
-        );
         return;
     }
     set_mode(path, 0o644);
     match fs::write(path, val) {
-        Ok(_) => log("INFO", &format!("write {} = '{}'", path.display(), val)),
+        Ok(_) => {}
         Err(e) => {
             record_operation_failure();
             log(
@@ -276,14 +264,10 @@ pub fn put644<P: AsRef<Path>>(p: P, val: &str) {
 pub fn put444<P: AsRef<Path>>(p: P, val: &str) {
     let path = p.as_ref();
     if !path.is_file() {
-        log(
-            "WARNING",
-            &format!("put444 {} = '{}' skipped: file not found", path.display(), val),
-        );
         return;
     }
     match fs::write(path, val) {
-        Ok(_) => log("INFO", &format!("write {} = '{}'", path.display(), val)),
+        Ok(_) => {}
         Err(e) => {
             record_operation_failure();
             log(
@@ -327,10 +311,7 @@ pub fn run(cmd: &str, args: &[&str]) -> bool {
         .stderr(Stdio::null())
         .status()
     {
-        Ok(status) if status.success() => {
-            log("INFO", &format!("exec ok: {}", display));
-            true
-        }
+        Ok(status) if status.success() => true,
         Ok(status) => {
             let code = status
                 .code()

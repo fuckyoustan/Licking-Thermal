@@ -340,14 +340,6 @@ fn scan_visible_packages() -> (Vec<String>, Vec<String>) {
         .first()
         .map(|package| visible_packages_with_focus(&windows, package))
         .unwrap_or_else(|| parse_visible_window_packages(&windows));
-    log(
-        "INFO",
-        &format!(
-            "app scan: focused=[{}] visible=[{}] source=activity+window (recents ignored)",
-            focused.join(", "),
-            visible.join(", ")
-        ),
-    );
     (focused, visible)
 }
 
@@ -372,20 +364,12 @@ fn find_app_config(package: &str) -> Option<(String, String, String, String)> {
         }
         let parts: Vec<&str> = line.split(':').collect();
         if parts.len() >= 5 && parts[0].trim() == package {
-            let cfg = (
+            return Some((
                 parts[1].trim().to_string(),
                 parts[2].trim().to_string(),
                 parts[3].trim().to_string(),
                 parts[4].trim().to_string(),
-            );
-            log(
-                "INFO",
-                &format!(
-                    "app config: exact match for '{}' (hal='{}' policy='{}' zone='{}' agghal='{}')",
-                    package, cfg.0, cfg.1, cfg.2, cfg.3
-                ),
-            );
-            return Some(cfg);
+            ));
         }
     }
     None
@@ -393,13 +377,7 @@ fn find_app_config(package: &str) -> Option<(String, String, String, String)> {
 
 fn is_porn(package: &str) -> bool {
     let text = fs::read_to_string(PORN_CATEGORIES).unwrap_or_default();
-    for line in text.lines() {
-        if line.trim() == package {
-            log("INFO", &format!("app filter: '{}' matches PornCategories", package));
-            return true;
-        }
-    }
-    false
+    text.lines().any(|line| line.trim() == package)
 }
 
 fn profile_for_package(package: &str, global: &Profile) -> Option<Profile> {
@@ -493,8 +471,6 @@ fn update_description() {
     }
     if changed {
         write_file(MODULE_PROP, lines.join("\n"));
-    } else {
-        log("INFO", "description: already up to date, no change");
     }
 }
 
@@ -1075,11 +1051,10 @@ pub fn run_daemon() {
     }
 
     set_tag("service");
+    let mut last_monitor_summary = String::new();
+
     loop {
-        log(
-            "INFO",
-            &format!("--- loop iteration (state={} mode={}) ---", read_trim(STATE_FILE), mode),
-        );
+        let current_loop_state = read_trim(STATE_FILE);
 
         mode = {
             let m = conf_get("MODE");
@@ -1097,23 +1072,17 @@ pub fn run_daemon() {
         let use_policy = global_policy.clone();
         let use_zone = if global_zone.is_empty() { "1".to_string() } else { global_zone };
         let use_agghal = if global_agghal.is_empty() { "0".to_string() } else { global_agghal };
-        log(
-            "INFO",
-            &format!(
-                "config: MODE='{}' HAL='{}' Charge='{}' policy='{}' zone='{}' agghal='{}'",
-                mode, use_hal, charge, use_policy, use_zone, use_agghal
-            ),
+        let current_config = format!(
+            "MODE='{}' HAL='{}' Charge='{}' policy='{}' zone='{}' agghal='{}'",
+            mode, use_hal, charge, use_policy, use_zone, use_agghal
         );
-
         let battery_status = read_trim("/sys/class/power_supply/battery/status");
-        log("INFO", &format!("battery status: '{}'", battery_status));
 
         let global_profile = Profile::new("GLOBAL", &use_hal, &use_policy, &use_zone, &use_agghal);
         let mut target_profile = if mode == "auto" {
             let (focused, visible) = scan_visible_packages();
             select_visible_profile(&focused, &visible, &global_profile)
         } else {
-            log("INFO", "mode=static: target=Horny (STATIC)");
             Some(Profile::new(
                 "STATIC",
                 &global_profile.hal,
@@ -1157,26 +1126,28 @@ pub fn run_daemon() {
         }
 
         let target_horny = target_profile.is_some();
-        if !target_horny {
-            log("INFO", "app scan: no visible configured/listed app active, target=NotHorny");
-        }
         let active_package = target_profile
             .as_ref()
             .map(|profile| profile.package.clone())
             .unwrap_or_default();
 
-        log(
-            "INFO",
-            &format!(
-                "decision: target_horny={} active_package='{}' hal='{}' policy='{}' zone='{}' agghal='{}'",
-                target_horny,
-                active_package,
-                target_profile.as_ref().map(|profile| profile.hal.as_str()).unwrap_or(&use_hal),
-                target_profile.as_ref().map(|profile| profile.policy.as_str()).unwrap_or(&use_policy),
-                target_profile.as_ref().map(|profile| profile.zone.as_str()).unwrap_or(&use_zone),
-                target_profile.as_ref().map(|profile| profile.agghal.as_str()).unwrap_or(&use_agghal)
-            ),
+        let current_decision = format!(
+            "target_horny={} active_package='{}' hal='{}' policy='{}' zone='{}' agghal='{}'",
+            target_horny,
+            active_package,
+            target_profile.as_ref().map(|profile| profile.hal.as_str()).unwrap_or(&use_hal),
+            target_profile.as_ref().map(|profile| profile.policy.as_str()).unwrap_or(&use_policy),
+            target_profile.as_ref().map(|profile| profile.zone.as_str()).unwrap_or(&use_zone),
+            target_profile.as_ref().map(|profile| profile.agghal.as_str()).unwrap_or(&use_agghal)
         );
+        let monitor_summary = format!(
+            "monitor: state='{}' {} battery='{}'; {}",
+            current_loop_state, current_config, battery_status, current_decision
+        );
+        if monitor_summary != last_monitor_summary {
+            log("INFO", &monitor_summary);
+            last_monitor_summary = monitor_summary;
+        }
 
         let charging = charge == "1" && battery_status == "Charging";
         let was_charging = FAST_CHARGE_STATE.load(std::sync::atomic::Ordering::Relaxed);
@@ -1275,7 +1246,6 @@ pub fn run_daemon() {
         }
 
         update_description();
-        log("INFO", "sleep 5");
         sleep(5);
     }
 }

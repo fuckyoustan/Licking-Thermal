@@ -3,79 +3,127 @@
   --top-inset: var(--window-inset-top, 0px);
   --bottom-inset: var(--window-inset-bottom, 0px);
 
-  /* ---- Miuix dark color scheme ---- */
-  --m-primary: #277AF7;                       /* primary */
-  --m-on-primary: #FFFFFF;                    /* onPrimary */
-  --m-surface: #000000;                       /* surface (scaffold/topappbar/halaman) */
-  --m-surface-container: #242424;             /* card / navbar / popup / switch area */
-  --m-surface-container-high: #242424;        /* searchbar / input */
-  --m-surface-container-highest: #2D2D2D;     /* pressed / elevated */
-  --m-on-surface: #F2F2F2;                    /* judul */
-  --m-on-surface-container: rgba(255,255,255,0.90);
-  --m-summary: rgba(255,255,255,0.50);        /* onSurfaceVariantSummary */
-  --m-actions: rgba(255,255,255,0.40);        /* onSurfaceVariantActions (arrow, nilai) */
-  --m-smalltitle: #787E96;                    /* onBackgroundVariant */
-  --m-on-secondary-variant: #D9D9D9;          /* teks tombol sekunder */
-  --m-secondary-variant: #434343;             /* bg tombol sekunder */
-  --m-switch-off: #505050;                    /* secondary (track off) */
-  --m-divider: #393939;                       /* dividerLine */
-  --m-dim: rgba(0,0,0,0.60);                  /* windowDimming */
-  --m-primary-press: #1E66D6;
-  --m-badge-bg: rgba(39,122,247,0.16);         /* turunan primary (badge ENABLED) */
-  --m-error: #FF7A7A;                         /* error (teks destruktif / gagal) */
-  --m-press-overlay: rgba(255,255,255,0.08);  /* overlay ditekan (ikon/tombol) */
-  --m-secondary-press: #4C4C4C;               /* tombol sekunder ditekan */
+  /* ---- PingPimp M3 purple palette (dark baseline) ----
+     Deret --pp-* = token mentah mockup pingpimp-banner-status.html.
+     Semua tombol desain --m-* lama turun dari token ini agar HTML+JS tak berubah. */
+  color-scheme: dark;
+  --pp-bg: #141218;
+  --pp-surface: #211f26;
+  --pp-surface-high: #2b2930;
+  --pp-surface-highest: #36343b;
+  --pp-text: #e6e0e9;
+  --pp-muted: #cac4d0;
+  --pp-outline: #948f99;
+  --pp-primary: #d0bcff;
+  --pp-on-primary: #381e72;
+  --pp-primary-container: #4f378b;
+  --pp-on-primary-container: #eaddff;
+  --pp-secondary-container: #4a4458;
+  --pp-on-secondary-container: #e8def8;
 
-  /* ---- Miuix metrics ---- */
-  --m-radius-card: 16px;      /* CardDefaults.CornerRadius */
-  --m-radius-dialog: 32px;    /* DialogDefaults.CornerRadius */
-  --m-radius-popup: 16px;     /* ListPopup cornerRadius */
-  --m-radius-btn: 16px;       /* ButtonDefaults.CornerRadius */
-  --m-pref-pad: 16px;         /* BasicComponentDefaults.InsideMargin */
-  --m-title-pad: 26px;        /* TopAppBarDefaults.TitlePadding */
-  --m-bar-h: 52px;            /* TopAppBarDefaults.CollapsedHeight */
+  /* ---- Pemetaan ke var Miuix (dipertahankan namanya) ---- */
+  --m-primary: var(--pp-primary);
+  --m-on-primary: var(--pp-on-primary);
+  --m-primary-container: var(--pp-primary-container);
+  --m-on-primary-container: var(--pp-on-primary-container);
+  --m-secondary-variant: var(--pp-secondary-container);
+  --m-on-secondary-variant: var(--pp-on-secondary-container);
+  --m-surface: var(--pp-bg);
+  --m-surface-container: var(--pp-surface);
+  --m-surface-container-high: var(--pp-surface-high);
+  --m-surface-container-highest: var(--pp-surface-highest);
+  --m-on-surface: var(--pp-text);
+  --m-on-surface-container: var(--pp-text);
+  --m-summary: var(--pp-muted);
+  --m-actions: var(--pp-muted);
+  --m-smalltitle: var(--pp-primary);
+  --m-outline: var(--pp-outline);
+  --m-divider: var(--pp-muted);
+  --m-switch-off: var(--pp-surface-highest);
+  --m-dim: rgba(0,0,0,0.55);
+  --m-primary-press: #b295f4;
+  --m-primary-press: color-mix(in srgb, var(--pp-primary) 82%, #000000);
+  --m-badge-bg: rgba(208,188,255,0.18);
+  --m-badge-bg: color-mix(in srgb, var(--pp-primary) 18%, transparent);
+  --m-error: #FF7A7A;
+  --m-press-overlay: rgba(230,224,233,0.10);
+  --m-press-overlay: color-mix(in srgb, var(--pp-text) 10%, transparent);
+  --m-secondary-press: #5a5270;
+  --m-secondary-press: color-mix(in srgb, var(--pp-secondary-container) 88%, var(--pp-on-secondary-container));
+
+  /* ---- Metrics (pingpimp: outer 16 / inner 5 / gap 2) ---- */
+  --m-radius-card: 16px;
+  --m-radius-dialog: 28px;
+  --m-radius-popup: 16px;
+  --m-radius-btn: 100px;
+  --m-inner: 5px;
+  --m-gap: 2px;
+  --m-pref-pad: 20px;
+  --m-title-pad: 20px;
+  --m-bar-h: 64px;
+  --bar-h: 64px;
 
   /* miuix motion */
   --m-spring: cubic-bezier(0.34, 1.30, 0.64, 1);
   --m-ease: cubic-bezier(0.2, 0, 0, 1);
 }
 
+/* ---- Light theme (auto, mengikuti sistem — tanpa tombol manual) ---- */
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --pp-bg: #f7f2fa;
+    --pp-surface: #f3edf7;
+    --pp-surface-high: #ece6f0;
+    --pp-surface-highest: #e6e0e9;
+    --pp-text: #1d1b20;
+    --pp-muted: #49454f;
+    --pp-outline: #79747e;
+    --pp-primary: #6750a4;
+    --pp-on-primary: #fff;
+    --pp-primary-container: #eaddff;
+    --pp-on-primary-container: #21005d;
+    --pp-secondary-container: #e8def8;
+    --pp-on-secondary-container: #1d192b;
+  }
+}
+
 /* ============ MONET / DYNAMIC COLOR ============ */
 html[data-monet="on"] {
   /* primer */
-  --m-primary: var(--primary, #277AF7);
+  --m-primary: var(--primary, #6750a4);
   --m-on-primary: var(--onPrimary, #FFFFFF);
   --m-primary-press: #1E66D6;
-  --m-primary-press: color-mix(in srgb, var(--primary, #277AF7) 82%, #000000);
+  --m-primary-press: color-mix(in srgb, var(--primary, #6750a4) 82%, #000000);
   --m-badge-bg: rgba(39,122,247,0.16);
-  --m-badge-bg: color-mix(in srgb, var(--primary, #277AF7) 16%, transparent);
+  --m-badge-bg: color-mix(in srgb, var(--primary, #6750a4) 16%, transparent);
 
   /* permukaan: latar halaman, card, searchbar, area tekan */
-  --m-surface: var(--surface, var(--background, #000000));
-  --m-surface-container: var(--surfaceContainer, var(--surfaceContainerLow, #242424));
-  --m-surface-container-high: var(--surfaceContainerHigh, var(--surfaceContainer, #242424));
-  --m-surface-container-highest: var(--surfaceContainerHighest, var(--surfaceContainerHigh, #2D2D2D));
+  --m-surface: var(--surface, var(--background, #141218));
+  --m-surface-container: var(--surfaceContainer, var(--surfaceContainerLow, #211f26));
+  --m-surface-container-high: var(--surfaceContainerHigh, var(--surfaceContainer, #2b2930));
+  --m-surface-container-highest: var(--surfaceContainerHighest, var(--surfaceContainerHigh, #36343b));
 
   /* teks & ikon */
-  --m-on-surface: var(--onSurface, #F2F2F2);
-  --m-on-surface-container: var(--onSurface, rgba(255,255,255,0.90));
-  --m-summary: var(--onSurfaceVariant, rgba(255,255,255,0.50));
+  --m-on-surface: var(--onSurface, #e6e0e9);
+  --m-on-surface-container: var(--onSurface, #e6e0e9);
+  --m-summary: var(--onSurfaceVariant, #cac4d0);
   --m-actions: rgba(255,255,255,0.40);
-  --m-actions: color-mix(in srgb, var(--onSurfaceVariant, rgba(255,255,255,0.40)) 80%, transparent);
-  --m-smalltitle: var(--onSurfaceVariant, #787E96);
+  --m-actions: color-mix(in srgb, var(--onSurfaceVariant, #cac4d0) 80%, transparent);
+  --m-smalltitle: var(--onSurfaceVariant, #cac4d0);
 
   /* garis, kontrol & tombol */
-  --m-divider: var(--outlineVariant, #393939);
-  --m-switch-off: var(--surfaceVariant, #505050);
-  --m-secondary-variant: var(--secondaryContainer, #434343);
-  --m-on-secondary-variant: var(--onSecondaryContainer, #D9D9D9);
+  --m-divider: var(--outlineVariant, #948f99);
+  --m-switch-off: var(--surfaceVariant, #36343b);
+  --m-secondary-variant: var(--secondaryContainer, #4a4458);
+  --m-on-secondary-variant: var(--onSecondaryContainer, #e8def8);
   --m-secondary-press: #4C4C4C;
-  --m-secondary-press: color-mix(in srgb, var(--secondaryContainer, #434343) 88%, var(--onSecondaryContainer, #D9D9D9));
+  --m-secondary-press: color-mix(in srgb, var(--secondaryContainer, #4a4458) 88%, var(--onSecondaryContainer, #e8def8));
 
   /* status & overlay tekan */
   --m-error: var(--error, #FF7A7A);
   --m-press-overlay: rgba(255,255,255,0.08);
-  --m-press-overlay: color-mix(in srgb, var(--onSurface, #F2F2F2) 8%, transparent);
+  --m-press-overlay: color-mix(in srgb, var(--onSurface, #e6e0e9) 8%, transparent);
 }
 
 /* ============ BASE ============ */
@@ -83,9 +131,9 @@ html[data-monet="on"] {
 html { -webkit-text-size-adjust: 100%; }
 body {
   margin: 0;
-  font-family: 'MiSans', 'MiSans VF', 'HyperOS Sans', -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', 'Inter', sans-serif;
-  font-size: 17px;
-  line-height: 1.35;
+  font-family: Roboto, "Roboto Flex", "MiSans", "MiSans VF", "HyperOS Sans", -apple-system, "Segoe UI", "Helvetica Neue", "Inter", sans-serif;
+  font-size: 16px;
+  line-height: 1.4;
   background: var(--m-surface);
   color: var(--m-on-surface);
   -webkit-user-select: none; user-select: none;
@@ -100,6 +148,8 @@ body {
 button { font-family: inherit; background: none; border: none; padding: 0; color: inherit; cursor: pointer; }
 input { font-family: inherit; }
 img { -webkit-user-drag: none; }
+button:disabled, input:disabled { cursor: not-allowed; opacity: .5; }
+:focus-visible { outline: 3px solid var(--m-primary); outline-offset: 3px; }
 
 /* Ikon dasar (SVG sprite via <use>) */
 .m-icon { width: 24px; height: 24px; fill: currentColor; flex-shrink: 0; display: inline-block; vertical-align: middle; }
@@ -118,7 +168,7 @@ img { -webkit-user-drag: none; }
 }
 .m-bar-row.center { padding: 0 10px; }
 .m-bar-title-small {
-  font-size: 20px; font-weight: 500; color: var(--m-on-surface);
+  font-size: 20px; font-weight: 600; color: var(--m-on-surface);
   opacity: 0;                        /* digerakkan JS mengikuti scrollY */
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
@@ -126,14 +176,15 @@ img { -webkit-user-drag: none; }
 .m-bar-row.center .m-bar-title {
   position: absolute; left: 50%; transform: translateX(-50%);
   width: max-content; max-width: 55%;
-  font-size: 20px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-size: 20px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.m-bar-title { font-size: 20px; font-weight: 500; }
+.m-bar-title { font-size: 20px; font-weight: 600; }
 /* judul besar: elemen biasa dalam scaffold, ikut scroll (tanpa animasi
    max-height -> tidak ada perubahan tinggi dokumen saat collapse) */
 .m-bar-large {
-  font-size: 32px; font-weight: 400; color: var(--m-on-surface);   /* miuix: title1, Normal */
-  line-height: 1.18;
+  font-size: 32px; font-weight: 600; color: var(--m-on-surface);
+  letter-spacing: -0.2px;
+  line-height: 1.2;
   padding: 0 var(--m-title-pad) 10px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
@@ -156,70 +207,93 @@ img { -webkit-user-drag: none; }
 .m-bar-spacer { width: 42px; height: 42px; flex-shrink: 0; }
 
 /* ============ SCAFFOLD & PAGE ============ */
-.m-scaffold { max-width: 620px; margin: 0 auto; width: 100%; }
+.m-scaffold { max-width: 500px; margin: 0 auto; width: 100%; }
 .m-page { display: block; animation: m-page-in .28s var(--m-ease); }
 .m-page.hidden { display: none; }
 @keyframes m-page-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 .m-page-pad { height: calc(120px + var(--bottom-inset)); }
 
-/* ============ BANNER ============ */
+/* ============ BANNER (model mockup: img absolute + grid indikator) ============ */
 .m-banner {
   position: relative; height: 150px;
-  margin: 12px 16px 4px; border-radius: var(--m-radius-card);
+  margin: 12px 16px 16px; border-radius: var(--m-radius-card);
   overflow: hidden; background: var(--m-surface-container);
 }
-.m-banner img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.m-banner img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+.banner-indicators {
+  position: relative; height: 100%;
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 8px;
+  margin: 12px; pointer-events: none;
+}
 .banner-chip {
-  position: absolute; top: 12px; padding: 5px 12px; border-radius: 999px;
-  font-size: 11px; font-weight: 700; letter-spacing: 0.4px; color: #FFFFFF;
-  background: rgba(0,0,0,0.40);
-  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
-  border: 1px solid rgba(255,255,255,0.15);
-  z-index: 5; max-width: 60%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  max-width: 100%; padding: 5px 10px; border-radius: 999px;
+  background: rgb(20 18 24 / 90%); color: #fff;
+  font-size: 11px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere;
+  white-space: normal;
 }
-.chip-left { left: 12px; }
-.chip-right { right: 12px; }
+.chip-left { justify-self: start; }
+.chip-right { justify-self: end; text-align: end; }
 
-/* ============ SMALLTITLE (miuix SmallTitle) ============ */
+/* ============ SMALLTITLE (gaya section-title pingpimp) ============ */
 .m-smalltitle {
-  font-size: 14px; font-weight: 700; color: var(--m-smalltitle);
-  padding: 16px 28px 10px;
+  font-size: 13px; font-weight: 600; color: var(--m-primary);
+  padding: 16px 18px 10px;
 }
 
-/* ============ CARD (miuix Card) ============ */
+/* ============ CARD ============
+   Container segmented ala pingpimp: baris terpisah bergap 2px, radius
+   luar 16 / dalam 5. Setiap tile anak langsung diwarnai sendiri. */
 .m-card {
-  background: var(--m-surface-container);
+  background: transparent;
   border-radius: var(--m-radius-card);
-  margin: 0 16px 4px;
-  overflow: hidden;
+  margin: 0 16px 12px;
+  display: flex; flex-direction: column; gap: var(--m-gap);
+  overflow: visible;
 }
-/* gaya card MIUI: antar baris dipisah ruang saja, tanpa divider */
+.m-card > .m-pref,
+.m-card > .m-state,
+.m-card > .m-app-row {
+  border-radius: var(--m-inner); background: var(--m-surface-container);
+}
+.m-card > :first-child { border-top-left-radius: var(--m-radius-card); border-top-right-radius: var(--m-radius-card); }
+.m-card > :last-child { border-bottom-left-radius: var(--m-radius-card); border-bottom-right-radius: var(--m-radius-card); }
+/* wrapper bersarang (pref-group di settings global & per-app, blur-mode-group):
+   satu tile; anaknya dipisah hairline ringan */
+.m-card > .m-pref-group,
+.m-card > #blur-mode-group {
+  background: var(--m-surface-container); border-radius: var(--m-inner); overflow: hidden;
+}
+.m-card > .m-pref-group > .m-pref,
+.m-card > #blur-mode-group > .m-pref { border-bottom: 1px solid var(--m-divider); opacity: 1; }
+.m-card > .m-pref-group > .m-pref:last-child,
+.m-card > #blur-mode-group > .m-pref:last-child { border-bottom: 0; }
+/* dev card: tetap satu tile biasa */
+.m-card.m-devcard { background: var(--m-surface-container); }
 
 /* Tab Home menumpuk beberapa kartu tanpa SmallTitle — beri jarak konsisten
-   antar blok: banner, device info, save log, support.
-   (Tab lain tidak berubah: dipisah SmallTitle sesuai pola settings miuix.) */
+   antar blok: banner, device info, save log, support. */
 #mainMenu .m-banner { margin-bottom: 12px; }
 #mainMenu .m-card { margin-bottom: 12px; }
 
-/* ============ PREFERENCE ROW (miuix BasicComponent/SwitchPreference) ============ */
+/* ============ PREFERENCE ROW (pingpimp row: min-height 62, pad 20) ============ */
 .m-pref {
-  min-height: 56px;
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 10px var(--m-pref-pad);
+  min-height: 62px;
+  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  padding: 15px var(--m-pref-pad);
   position: relative;
   transition: background .18s var(--m-ease);
 }
 .m-pref:active:not(.m-pref-nonclickable) { background: var(--m-surface-container-highest); }
 .m-pref-text { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; align-self: stretch; }
 .m-pref-title {
-  font-size: 17px; font-weight: 500; color: var(--m-on-surface);
+  font-size: 16px; font-weight: 500; color: var(--m-on-surface);
   display: flex; align-items: center; gap: 6px;
   min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .m-pref-title > span:first-child { overflow: hidden; text-overflow: ellipsis; }
 .m-pref-summary {
-  font-size: 14px; color: var(--m-summary);
-  margin-top: 3px; line-height: 1.3;
+  font-size: 13px; color: var(--m-summary);
+  margin-top: 3px; line-height: 1.4;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
 /* Style for non-clickable items like device info */
@@ -235,50 +309,59 @@ img { -webkit-user-drag: none; }
 .m-pref-group { transition: opacity .3s var(--m-ease), filter .3s var(--m-ease); }
 .m-pref-group.disabled { opacity: 0.35; pointer-events: none; filter: grayscale(1); }
 
-/* ============ SWITCH (miuix Switch: 49x28, thumb 20) ============ */
-.m-switch { position: relative; width: 49px; height: 28px; flex-shrink: 0; cursor: pointer; }
-.m-switch input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; z-index: 2; }
+/* ============ SWITCH (pingpimp switch: 48 hit area, track 47x28) ============ */
+.m-switch { width: 48px; height: 48px; flex-shrink: 0; cursor: pointer; position: relative; display: block; }
+.m-switch input {
+  position: absolute; inset: 0; width: 48px; height: 48px;
+  opacity: 0; margin: 0; cursor: pointer; z-index: 2;
+}
 .m-switch-track {
-  position: absolute; inset: 0; border-radius: 999px;
-  background: var(--m-switch-off);
-  transition: background .38s var(--m-ease);
+  position: absolute; top: 10px; left: .5px; width: 47px; height: 28px;
+  border-radius: 14px; background: var(--m-switch-off);
+  border: 1px solid var(--m-outline);
+  transition: background .38s var(--m-ease), border-color .38s var(--m-ease);
 }
 .m-switch-thumb {
-  position: absolute; left: 4px; top: 4px; width: 20px; height: 20px; border-radius: 50%;
-  background: var(--m-on-primary);
-  transform: translateX(0) scale(1);
-  transition: transform .45s var(--m-spring), background-color .3s var(--m-ease);
+  position: absolute; top: 16.5px; left: 6px; width: 15px; height: 15px;
+  border-radius: 50%; background: var(--m-muted);
+  transform: translateX(0);
+  transition: transform .45s var(--m-spring), background-color .3s var(--m-ease), width .2s var(--m-ease), height .2s var(--m-ease), left .2s var(--m-ease), top .2s var(--m-ease);
   z-index: 1;
 }
-.m-switch input:checked + .m-switch-track { background: var(--m-primary); }
-.m-switch input:checked + .m-switch-track + .m-switch-thumb { transform: translateX(21px) scale(1); }
-.m-switch input:active + .m-switch-track + .m-switch-thumb { transform: translateX(0) scale(1.127); }
-.m-switch input:active:checked + .m-switch-track + .m-switch-thumb { transform: translateX(21px) scale(1.127); }
+.m-switch input:checked + .m-switch-track { background: var(--m-primary); border-color: var(--m-primary); }
+.m-switch input:checked + .m-switch-track + .m-switch-thumb { left: 21px; top: 14px; width: 20px; height: 20px; background: var(--m-on-primary); }
+.m-switch input:active + .m-switch-track + .m-switch-thumb { width: 23px; height: 23px; top: 12.5px; }
+.m-switch input:active:checked + .m-switch-track + .m-switch-thumb { left: 20px; width: 23px; height: 23px; top: 12.5px; }
 
-/* monet penuh: thumb OFF ikut skema host (terang di tema gelap, gelap di tema terang) */
-html[data-monet="on"] .m-switch input:not(:checked) + .m-switch-track + .m-switch-thumb { background: var(--onSurfaceVariant, #FFFFFF); }
+/* monet penuh: thumb OFF ikut skema host */
+html[data-monet="on"] .m-switch input:not(:checked) + .m-switch-track + .m-switch-thumb { background: var(--onSurfaceVariant, #e6e0e9); }
 
-/* ============ DROPDOWN PREFERENCE (miuix OverlayDropdownPreference) ============ */
+/* ============ DROPDOWN PREFERENCE (pil pingpimp) ============ */
 .m-dd {
-  display: flex; align-items: center; gap: 8px;
+  display: flex; align-items: center; justify-content: center; gap: 4px;
   flex-shrink: 0; max-width: 55%;
-  padding: 8px 4px 8px 8px; border-radius: 10px;
+  min-height: 44px;
+  background: var(--m-surface-container-high);
+  border-radius: 100px;
+  padding: 8px 12px;
+  color: var(--m-on-surface);
+  font-size: 14px;
   transition: background .15s var(--m-ease);
 }
-.m-dd:active { background: var(--m-press-overlay); }
+.m-dd:active { background: var(--m-surface-container-highest); }
 .m-dd-val {
-  font-size: 15px; color: var(--m-actions);
+  font-size: 14px; color: var(--m-on-surface);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.m-dd-ic { width: 10px; height: 16px; color: var(--m-actions); }
+.m-dd-ic { width: 18px; height: 18px; color: var(--m-actions); }
 
-/* popup menu (miuix ListPopup / DropdownImpl) */
+/* popup menu (anchored dropdown, gaya M3) */
 .m-dd-menu {
   position: fixed; z-index: 320;
   min-width: 170px; max-width: 280px; max-height: 328px; overflow-y: auto;
-  background: var(--m-surface-container);
+  background: var(--m-surface-container-high);
   border-radius: var(--m-radius-popup);
-  box-shadow: 0 12px 40px rgba(0,0,0,0.55);
+  box-shadow: 0 12px 40px rgba(0,0,0,0.35);
   padding: 4px 0;
   opacity: 0; transform: scale(0.92); pointer-events: none;
   transform-origin: top right;
@@ -289,7 +372,7 @@ html[data-monet="on"] .m-switch input:not(:checked) + .m-switch-track + .m-switc
 .m-dd-item {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   padding: 12px 20px;
-  font-size: 17px; color: var(--m-on-surface-container);
+  font-size: 16px; color: var(--m-on-surface);
   cursor: pointer; transition: background .15s var(--m-ease);
 }
 .m-dd-item:first-child { padding-top: 20px; }
@@ -305,7 +388,7 @@ html[data-monet="on"] .m-switch input:not(:checked) + .m-switch-track + .m-switc
 }
 .m-dd-scrim.open { opacity: 1; pointer-events: auto; }
 
-/* ============ SEARCHBAR (miuix SearchBar / InputField) ============ */
+/* ============ SEARCHBAR (pil pingpimp) ============ */
 .m-searchwrap {
   position: sticky; top: calc(var(--bar-h) + var(--top-inset)); z-index: 90;
   padding: 8px 16px 10px;
@@ -313,17 +396,18 @@ html[data-monet="on"] .m-switch input:not(:checked) + .m-switch-track + .m-switc
 }
 .m-searchbar {
   display: flex; align-items: center;
-  min-height: 45px;
+  min-height: 52px;
   background: var(--m-surface-container-high);
-  border-radius: 999px;
+  border: 1px solid var(--m-outline);
+  border-radius: 100px;
   padding: 0 8px 0 0;
   transition: background .2s var(--m-ease);
 }
-.m-searchbar:focus-within { background: var(--m-surface-container-highest); }
+.m-searchbar:focus-within { border-color: var(--m-primary); background: var(--m-surface-container-highest); }
 .m-search-ic { width: 20px; height: 20px; color: var(--m-summary); margin: 0 8px 0 16px; }
 #app-search {
   flex: 1; min-width: 0; border: none; outline: none; background: transparent;
-  font-size: 17px; color: var(--m-on-surface); padding: 10px 0;
+  font-size: 15px; color: var(--m-on-surface); padding: 10px 0;
 }
 #app-search::placeholder { color: var(--m-summary); }
 .m-search-clear {
@@ -338,7 +422,7 @@ html[data-monet="on"] .m-switch input:not(:checked) + .m-switch-track + .m-switc
 .m-app-row { cursor: pointer; }
 .m-app-icon { width: 46px; height: 46px; border-radius: 12px; object-fit: contain; background: transparent; flex-shrink: 0; }
 .m-app-label {
-  font-size: 17px; font-weight: 500; color: var(--m-on-surface);
+  font-size: 16px; font-weight: 500; color: var(--m-on-surface);
   display: flex; align-items: center; gap: 8px;
   white-space: nowrap; overflow: hidden;
 }
@@ -350,43 +434,43 @@ html[data-monet="on"] .m-switch input:not(:checked) + .m-switch-track + .m-switc
 }
 .m-badge {
   font-size: 10px; font-weight: 700; letter-spacing: 0.5px;
-  color: var(--m-primary); background: var(--m-badge-bg, rgba(39,122,247,0.16));
+  color: var(--m-primary); background: var(--m-badge-bg, rgba(208,188,255,0.18));
   padding: 2.5px 7px; border-radius: 6px; flex-shrink: 0;
 }
 .m-state {
-  padding: 40px 16px; text-align: center;
+  padding: 24px 20px; text-align: center;
   font-size: 14px; color: var(--m-summary);
 }
 .m-state.error { color: var(--m-error); }
 
-/* ============ FLOATING NAVIGATION BAR (miuix FloatingNavigationBar) ============ */
+/* ============ FLOATING NAVIGATION (pill pingpimp: label tampil di aktif) ============ */
 .m-floatnav {
   position: fixed; left: 50%; transform: translateX(-50%);
-  bottom: calc(36px + var(--bottom-inset));
+  bottom: calc(16px + var(--bottom-inset));
   z-index: 120;
-  display: flex; align-items: center; gap: 12px;
-  min-height: 52px;
-  padding: 0 12px;
-  background: var(--m-surface-container);
-  border-radius: 999px;
-  box-shadow: 0 10px 32px rgba(0,0,0,0.45);
+  display: flex; align-items: center; gap: 4px;
+  min-height: 64px;
+  padding: 8px;
+  background: var(--m-surface-container-high);
+  border-radius: 100px;
+  box-shadow: 0 6px 16px 4px rgba(0,0,0,0.20);
 }
 .m-floatnav-item {
-  width: 48px; height: 48px; border-radius: 50%;
-  display: flex; align-items: center; justify-content: center;
-  color: rgba(255,255,255,0.36);              /* onSurfaceContainer * 0.4 */
-  color: color-mix(in srgb, var(--m-on-surface) 36%, transparent);
-  transition: color .25s var(--m-ease), transform .15s var(--m-spring), background .25s var(--m-ease);
+  min-width: 48px; min-height: 48px;
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  padding: 0 12px;
+  border-radius: 100px;
+  color: var(--m-muted);
+  transition: background .25s var(--m-ease), color .25s var(--m-ease), transform .15s var(--m-spring);
 }
-.m-floatnav-item .m-icon { width: 28px; height: 28px; }
-.m-floatnav-item:active {
-  transform: scale(0.90);
-  color: rgba(255,255,255,0.24);
-  color: color-mix(in srgb, var(--m-on-surface) 24%, transparent);
-}
-.m-floatnav-item.active { color: var(--m-primary); }
+.m-floatnav-item .m-icon { width: 24px; height: 24px; }
+.m-floatnav-item .nav-text { font-size: 12px; font-weight: 600; white-space: nowrap; }
+/* label hanya tampil di item aktif (icon-only untuk tab lain) */
+.m-floatnav-item:not(.active) .nav-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.m-floatnav-item:active { transform: scale(0.90); }
+.m-floatnav-item.active { background: var(--m-primary); color: var(--m-on-primary); }
 
-/* ============ DIALOG (miuix SuperDialog / OverlayDialog) ============ */
+/* ============ DIALOG (pingpimp: bg surface-high radius 28) ============ */
 .m-scrim {
   position: fixed; inset: 0; z-index: 300;
   background: var(--m-dim);
@@ -398,7 +482,7 @@ html[data-monet="on"] .m-switch input:not(:checked) + .m-switch-track + .m-switc
 .m-scrim.show { opacity: 1; pointer-events: auto; }
 .m-dialog {
   width: 100%; max-width: 420px;
-  background: var(--m-surface-container);      /* colorScheme.background */
+  background: var(--m-surface-container-high);
   border-radius: var(--m-radius-dialog);
   padding: 24px;
   transform: scale(0.88); opacity: 0;
@@ -407,59 +491,51 @@ html[data-monet="on"] .m-switch input:not(:checked) + .m-switch-track + .m-switc
 }
 .m-scrim.show .m-dialog { transform: scale(1); opacity: 1; }
 .m-dialog-title {
-  margin: 0; font-size: 20px; font-weight: 500; color: var(--m-on-surface-container);
+  margin: 0; font-size: 20px; font-weight: 600; color: var(--m-on-surface);
   text-align: center; line-height: 1.35;
 }
 .m-dialog-summary {
   margin: 12px 0 0; font-size: 15px; color: var(--m-summary);
   text-align: center; line-height: 1.55; overflow-wrap: break-word;
 }
-/* popup info fitur: paragraf biasa (terpusat, gaya miuix SuperDialog) */
+/* popup info fitur: paragraf biasa (terpusat) */
 .m-modal-p { margin: 0; }
 .m-modal-p + .m-modal-p { margin-top: 6px; }
-/* popup info fitur: daftar opsi "Label: deskripsi" — kotak inset rata kiri ala HyperOS */
-.m-modal-rows {
-  display: flex; flex-direction: column;
-  padding: 6px 16px;
-  background: var(--m-surface-container-highest);
-  border-radius: 12px;
-  text-align: left;
-}
-.m-modal-row { display: flex; align-items: baseline; gap: 12px; padding: 8px 0; }
-.m-modal-row.plain { display: block; }
-.m-modal-label {
-  flex-shrink: 0; max-width: 45%;
-  font-size: 15px; font-weight: 500; color: var(--m-on-surface-container);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-.m-modal-desc { flex: 1; min-width: 0; font-size: 14px; color: var(--m-summary); line-height: 1.5; }
+/* popup info fitur: daftar opsi "Label: deskripsi" — teks polos seperti popup lain */
+.m-modal-rows { display: block; }
+.m-modal-row { display: block; }
+.m-modal-row + .m-modal-row { margin-top: 6px; }
+.m-modal-label { font-weight: 600; color: inherit; }
+.m-modal-label::after { content: ": "; }
+.m-modal-desc { color: inherit; overflow-wrap: break-word; }
 .m-dialog-card { margin-top: 16px; }
 .m-dialog-btns {
-  display: flex; margin-top: 20px;
-  border-top: 1px solid var(--m-divider);
-  margin-left: -24px; margin-right: -24px; padding: 0 8px;
+  display: flex; justify-content: flex-end; gap: 12px;
+  margin-top: 20px; padding: 0;
 }
 .m-textbtn {
-  flex: 1; min-height: 48px;
-  font-size: 17px; font-weight: 500; color: var(--m-on-secondary-variant);
-  border-radius: var(--m-radius-btn);
+  flex: none; min-height: 48px; padding: 10px 20px;
+  font-size: 14px; font-weight: 600; color: var(--m-on-secondary-variant);
+  background: var(--m-secondary-variant);
+  border-radius: 20px;
   transition: background .15s var(--m-ease);
 }
-.m-textbtn:active { background: var(--m-press-overlay); }
-.m-textbtn.primary { color: var(--m-primary); }
+.m-textbtn:active { background: var(--m-secondary-press); }
+.m-textbtn.primary { background: var(--m-primary); color: var(--m-on-primary); }
+.m-textbtn.primary:active { background: var(--m-primary-press); }
 
-/* ============ BUTTON (miuix Button) ============ */
+/* ============ BUTTON ============ */
 .m-btn {
-  flex: 1; min-height: 40px; min-width: 58px;
+  flex: 1; min-height: 44px; min-width: 64px;
   display: flex; align-items: center; justify-content: center; gap: 8px;
   background: var(--m-secondary-variant); color: var(--m-on-secondary-variant);
-  font-size: 17px; font-weight: 400;
-  border-radius: var(--m-radius-btn);
-  padding: 10px 16px;
+  font-size: 15px; font-weight: 600;
+  border-radius: 20px;
+  padding: 10px 20px;
   transition: transform .12s var(--m-ease), background .15s var(--m-ease), opacity .15s;
 }
 .m-btn:active { transform: scale(0.96); background: var(--m-secondary-press); }
-.m-btn.primary { background: var(--m-primary); color: var(--m-on-primary); font-weight: 500; }
+.m-btn.primary { background: var(--m-primary); color: var(--m-on-primary); }
 .m-btn.primary:active { background: var(--m-primary-press); }
 
 /* ============ DEV PROFILE DIALOG ============ */
@@ -489,17 +565,17 @@ html[data-monet="on"] .m-switch input:not(:checked) + .m-switch-track + .m-switc
 .m-overlay-scroll { flex: 1; overflow-y: auto; padding-bottom: calc(40px + var(--bottom-inset)); }
 .m-overlay.no-scroll { overflow: hidden; }
 
-/* hero info aplikasi (gaya halaman detail HyperOS) */
+/* hero info aplikasi (halaman detail) */
 .m-apphero { display: flex; flex-direction: column; align-items: center; padding: 24px 24px 8px; }
 .m-apphero-icon { width: 68px; height: 68px; border-radius: 18px; object-fit: contain; }
-.m-apphero-name { margin-top: 12px; font-size: 24px; font-weight: 500; color: var(--m-on-surface); text-align: center; word-break: break-word; }
+.m-apphero-name { margin-top: 12px; font-size: 24px; font-weight: 600; color: var(--m-on-surface); text-align: center; word-break: break-word; }
 .m-apphero-pkg { margin-top: 2px; font-size: 14px; color: var(--m-summary); text-align: center; }
 
 /* ============ SETTINGS: BANNER PREVIEW ============ */
 .m-banner-pref {
   margin: 12px 16px;
   height: 130px;
-  border-radius: 12px;
+  border-radius: 16px;
   overflow: hidden;
   background: var(--m-surface-container-highest);
   cursor: pointer;
@@ -509,12 +585,12 @@ html[data-monet="on"] .m-switch input:not(:checked) + .m-switch-track + .m-switc
   width: 100%; height: 100%; object-fit: cover; display: block;
   transition: transform .25s var(--m-ease);
 }
-.m-banner-pref:active img { transform: scale(1.04); }   /* press-zoom ala galeri HyperOS */
+.m-banner-pref:active img { transform: scale(1.04); }
 
 /* baris aksi destruktif (reset banner) */
 .m-pref-danger .m-pref-title { color: var(--m-error); }
 
-/* ============ SETTINGS: DEV CARD (card biasa) ============ */
+/* ============ SETTINGS: DEV CARD ============ */
 .m-devcard-head { display: flex; align-items: center; gap: 16px; padding: 18px 16px 14px; }
 .m-devcard-avatar {
   width: 56px; height: 56px; border-radius: 50%; object-fit: cover;
@@ -528,25 +604,24 @@ html[data-monet="on"] .m-switch input:not(:checked) + .m-switch-track + .m-switc
 }
 .m-devcard-btns { display: flex; gap: 12px; padding: 14px 16px 16px; }
 
-/* ============ BLUR (miuix Backdrop: Gaussian / Progressive) ============ */
-/* mode Gaussian: blur seragam + bg translusen (turunan surface agar ikut monet) */
+/* ============ BLUR (Gaussian / Progressive) ============ */
 body.blur-on.blur-gaussian .m-topappbar,
 body.blur-on.blur-gaussian .m-searchwrap {
-  background: rgba(0,0,0,0.55);
+  background: rgba(20,18,24,0.55);
   background: color-mix(in srgb, var(--m-surface) 55%, transparent);
   -webkit-backdrop-filter: blur(24px) saturate(1.5);
   backdrop-filter: blur(24px) saturate(1.5);
 }
 body.blur-on.blur-gaussian .m-floatnav {
-  background: rgba(36,36,36,0.55);
-  background: color-mix(in srgb, var(--m-surface-container) 55%, transparent);
+  background: rgba(43,41,48,0.55);
+  background: color-mix(in srgb, var(--m-surface-container-high) 55%, transparent);
   -webkit-backdrop-filter: blur(24px) saturate(1.5);
   backdrop-filter: blur(24px) saturate(1.5);
 }
 
 body.blur-on.blur-progressive .m-topappbar,
 body.blur-on.blur-progressive .m-searchwrap {
-  background: rgba(0,0,0,0.30);
+  background: rgba(20,18,24,0.30);
   background: color-mix(in srgb, var(--m-surface) 30%, transparent);
   -webkit-backdrop-filter: blur(5px);
   backdrop-filter: blur(5px);
@@ -566,8 +641,8 @@ body.blur-on.blur-progressive .m-searchwrap::after {
   mask-image: linear-gradient(to bottom, #000 12%, transparent 50%);
 }
 body.blur-on.blur-progressive .m-floatnav {
-  background: rgba(36,36,36,0.30);
-  background: color-mix(in srgb, var(--m-surface-container) 30%, transparent);
+  background: rgba(43,41,48,0.30);
+  background: color-mix(in srgb, var(--m-surface-container-high) 30%, transparent);
   -webkit-backdrop-filter: blur(5px);
   backdrop-filter: blur(5px);
 }
@@ -584,9 +659,7 @@ body.blur-on.blur-progressive .m-floatnav::after {
   mask-image: linear-gradient(to top, #000 12%, transparent 50%);
 }
 
-/* ============ SPLASH LOADING (miuix) ============
-   Menutup UI selama script.js dimuat & diinisialisasi; spinner arc gaya
-   HyperOS (busur berputar + sweep memanjang) memakai warna primer tema. */
+/* ============ SPLASH LOADING ============ */
 #m-splash {
   position: fixed; inset: 0; z-index: 400;
   background: var(--m-surface);
@@ -621,6 +694,13 @@ body.blur-on.blur-progressive .m-floatnav::after {
 
 /* responsive sempit */
 @media (max-width: 360px) {
-  .m-dd-val { font-size: 14px; }
-  .m-pref-title { font-size: 16px; }
+  .m-dd-val { font-size: 13px; }
+  .m-pref-title { font-size: 15px; }
+  .m-pref { padding-inline: 14px; gap: 10px; }
+  .m-dd { max-width: 48%; padding-inline: 10px; }
+}
+
+/* reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }

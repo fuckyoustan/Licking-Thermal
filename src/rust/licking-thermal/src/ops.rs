@@ -4,6 +4,25 @@ use std::path::{Path, PathBuf};
 use crate::chip::Caps;
 use crate::util::*;
 
+/// Logs an operation's start (INFO) and end (SUCCESS) with a summary message.
+/// Preserves all existing log calls inside the function body.
+macro_rules! log_operation {
+    ($func:expr, $start_msg:expr, $body:block) => {{
+        log("INFO", &format!("{}: {}", $func, $start_msg));
+        let result = $body;
+        log("SUCCESS", &format!("{}: done", $func));
+        result
+    }};
+    ($func:expr, $start_msg:expr, $end_msg:expr, $body:block) => {{
+        log("INFO", &format!("{}: {}", $func, $start_msg));
+        let result = $body;
+        log("SUCCESS", &format!("{}: {}", $func, $end_msg));
+        result
+    }};
+}
+
+pub(crate) use log_operation;
+
 /// Permission flavour of the original `Miyabi` helper.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -52,64 +71,66 @@ fn skip_vendor(func: &str, required: &str, caps: &Caps) {
 /// Siskaeee (aggressive/amature) and LanaRhoades (balance).
 pub fn siskaeee(mode: Mode, caps: &Caps, disable_thermal: bool) {
     let on = if disable_thermal { "0" } else { "1" };
-    log(
-        "INFO",
+    log_operation!(
+        "siskaeee",
         &format!(
-            "siskaeee: {} thermal (mode={}, soc={:?})",
+            "{} thermal (mode={}, soc={:?})",
             if disable_thermal { "disable" } else { "restore" },
             mode.label(),
             caps.soc
         ),
+        &format!("done (mode={})", mode.label()),
+        {
+            if caps.mtk() {
+                mode.put("/proc/eem/eem_status", on);
+            } else {
+                skip_vendor("/proc/eem/eem_status", "MediaTek", caps);
+            }
+            mode.put("/proc/sys/kernel/sched_boost", on);
+            if caps.samsung() {
+                mode.put("/sys/kernel/eara_thermal/enable", on);
+            } else {
+                skip_vendor("/sys/kernel/eara_thermal/enable", "Samsung", caps);
+            }
+            mode.put("/sys/module/thermal/parameters/enabled", on);
+            if caps.qcom() {
+                mode.put("/sys/module/qpnp_bsi/parameters/bcl_enabled", on);
+            } else {
+                skip_vendor("/sys/module/qpnp_bsi/parameters/bcl_enabled", "Qualcomm", caps);
+            }
+            if caps.mtk() {
+                mode.put(
+                    "/proc/mtk_batoc_throttling/battery_oc_protect_stop",
+                    if disable_thermal { "1" } else { "0" },
+                );
+            } else {
+                skip_vendor("/proc/mtk_batoc_throttling", "MediaTek", caps);
+            }
+
+            if disable_thermal {
+                run("cmd", &["thermalservice", "override-status", "0"]);
+            } else {
+                run("cmd", &["thermalservice", "reset"]);
+            }
+        }
     );
-
-    if caps.mtk() {
-        mode.put("/proc/eem/eem_status", on);
-    } else {
-        skip_vendor("/proc/eem/eem_status", "MediaTek", caps);
-    }
-    mode.put("/proc/sys/kernel/sched_boost", on);
-    if caps.samsung() {
-        mode.put("/sys/kernel/eara_thermal/enable", on);
-    } else {
-        skip_vendor("/sys/kernel/eara_thermal/enable", "Samsung", caps);
-    }
-    mode.put("/sys/module/thermal/parameters/enabled", on);
-    if caps.qcom() {
-        mode.put("/sys/module/qpnp_bsi/parameters/bcl_enabled", on);
-    } else {
-        skip_vendor("/sys/module/qpnp_bsi/parameters/bcl_enabled", "Qualcomm", caps);
-    }
-    if caps.mtk() {
-        mode.put(
-            "/proc/mtk_batoc_throttling/battery_oc_protect_stop",
-            if disable_thermal { "1" } else { "0" },
-        );
-    } else {
-        skip_vendor("/proc/mtk_batoc_throttling", "MediaTek", caps);
-    }
-
-    if disable_thermal {
-        run("cmd", &["thermalservice", "override-status", "0"]);
-    } else {
-        run("cmd", &["thermalservice", "reset"]);
-    }
-    log("SUCCESS", &format!("siskaeee: done (mode={})", mode.label()));
 }
 
 /// Honoka (aggressive/amature) and AsamiSugiura (balance): workqueue parameters.
 pub fn workqueue(mode: Mode, disable_thermal: bool) {
     let val = if disable_thermal { "N" } else { "Y" };
-    log(
-        "INFO",
+    log_operation!(
+        "workqueue",
         &format!(
-            "workqueue: setting parameters to '{}' (mode={})",
+            "setting parameters to '{}' (mode={})",
             val,
             mode.label()
         ),
+        {
+            mode.put("/sys/module/workqueue/parameters/power_efficient", val);
+            mode.put("/sys/module/workqueue/parameters/disable_numa", val);
+        }
     );
-    mode.put("/sys/module/workqueue/parameters/power_efficient", val);
-    mode.put("/sys/module/workqueue/parameters/disable_numa", val);
-    log("SUCCESS", "workqueue: done");
 }
 
 fn has_package(pkg: &str) -> bool {
@@ -118,35 +139,51 @@ fn has_package(pkg: &str) -> bool {
 
 /// GinaGerson: remove joyose while thermal is disabled.
 pub fn joyose_remove() {
-    if has_package("com.xiaomi.joyose") {
-        log("INFO", "joyose: com.xiaomi.joyose found, uninstalling");
-        run(
-            "cmd",
-            &[
-                "package",
-                "uninstall",
-                "-k",
-                "--user",
-                "0",
-                "com.xiaomi.joyose",
-            ],
-        );
-    } else {
-        log("INFO", "joyose: com.xiaomi.joyose not installed, skip");
-    }
+    let installed = has_package("com.xiaomi.joyose");
+    log_operation!(
+        "joyose",
+        if installed {
+            "com.xiaomi.joyose found, uninstalling"
+        } else {
+            "com.xiaomi.joyose not installed, skip"
+        },
+        {
+            if installed {
+                run(
+                    "cmd",
+                    &[
+                        "package",
+                        "uninstall",
+                        "-k",
+                        "--user",
+                        "0",
+                        "com.xiaomi.joyose",
+                    ],
+                );
+            }
+        }
+    );
 }
 
 /// GinaGerson (balance): restore joyose when thermal is re-enabled.
 pub fn joyose_restore() {
-    if !has_package("com.xiaomi.joyose") {
-        log("INFO", "joyose: com.xiaomi.joyose missing, installing existing");
-        run(
-            "cmd",
-            &["package", "install-existing", "com.xiaomi.joyose"],
-        );
-    } else {
-        log("INFO", "joyose: com.xiaomi.joyose already installed, skip");
-    }
+    let installed = has_package("com.xiaomi.joyose");
+    log_operation!(
+        "joyose",
+        if !installed {
+            "com.xiaomi.joyose missing, installing existing"
+        } else {
+            "com.xiaomi.joyose already installed, skip"
+        },
+        {
+            if !installed {
+                run(
+                    "cmd",
+                    &["package", "install-existing", "com.xiaomi.joyose"],
+                );
+            }
+        }
+    );
 }
 
 /// AngelaWhite (aggressive/amature) and TeraPatrick (balance).
@@ -281,23 +318,24 @@ pub fn ppm(mode: Mode, caps: &Caps, disable_thermal: bool) {
 pub fn power_supply(mode: Mode, caps: &Caps, disable_thermal: bool) {
     let val = if disable_thermal { "0" } else { "1" };
     let dirs = power_supply_dirs();
-    log(
-        "INFO",
+    log_operation!(
+        "power_supply",
         &format!(
-            "power_supply: {} devices, thermal_limit='{}', bcl_enabled={} (mode={})",
+            "{} devices, thermal_limit='{}', bcl_enabled={} (mode={})",
             dirs.len(),
             val,
             if caps.qcom() { "Qualcomm-gated" } else { "skipped, requires Qualcomm" },
             mode.label()
         ),
-    );
-    for dir in dirs {
-        mode.put(dir.join("thermal_limit"), val);
-        if caps.qcom() {
-            mode.put(dir.join("device").join("bcl_enabled"), val);
+        {
+            for dir in dirs {
+                mode.put(dir.join("thermal_limit"), val);
+                if caps.qcom() {
+                    mode.put(dir.join("device").join("bcl_enabled"), val);
+                }
+            }
         }
-    }
-    log("SUCCESS", "power_supply: done");
+    );
 }
 
 /// EmmaStone: MediaTek thermal zone configuration.
@@ -365,6 +403,7 @@ pub fn msm_thermal(mode: Mode, caps: &Caps, disable_thermal: bool) {
         &format!("msm_thermal: found {} matching file(s)", files.len()),
     );
 
+    let mut unchanged = 0usize;
     for file in files {
         let current = read_trim(&file);
         let target = if disable_thermal {
@@ -382,17 +421,10 @@ pub fn msm_thermal(mode: Mode, caps: &Caps, disable_thermal: bool) {
         };
         match target {
             Some(value) => mode.put(&file, value),
-            None => log(
-                "INFO",
-                &format!(
-                    "msm_thermal: {} current='{}' unchanged",
-                    file.display(),
-                    current
-                ),
-            ),
+            None => unchanged += 1,
         }
     }
-    log("SUCCESS", "msm_thermal: done");
+    log("INFO", &format!("msm_thermal: done ({} unchanged)", unchanged));
 }
 
 /// EvaElfie (aggressive/amature, chmod 000) and AngelaWhite (balance, chmod 644).

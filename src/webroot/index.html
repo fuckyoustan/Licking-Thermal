@@ -59,8 +59,10 @@
 
       <div class="m-banner">
         <img id="home-banner-img" src="assets/banner.jpg" alt="Banner" onerror="this.src='data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='100%' height='100%'><rect width='100%' height='100%' fill='%23242424'/></svg>'">
-        <div id="status-indicator" class="banner-chip chip-left" style="color: var(--m-primary);">Loading...</div>
-        <div id="pid-indicator" class="banner-chip chip-right">PID: NULL</div>
+        <div class="banner-indicators">
+          <div id="status-indicator" class="banner-chip chip-left" style="color: var(--m-primary);">Loading...</div>
+          <div id="pid-indicator" class="banner-chip chip-right">PID: NULL</div>
+        </div>
       </div>
 
 
@@ -323,16 +325,16 @@
   <!-- ================= FLOATING NAVIGATION BAR ================= -->
   <nav class="m-floatnav" aria-label="Navigation">
     <button class="m-floatnav-item active" id="openMain" type="button" aria-label="Home">
-      <span class="sr-only" data-i18n="navHome">Home</span>
       <svg class="m-icon"><use href="#i-home"/></svg>
+      <span class="nav-text" data-i18n="navHome">Home</span>
     </button>
     <button class="m-floatnav-item" id="openGameList" type="button" aria-label="Apps">
-      <span class="sr-only" data-i18n="navApps">Apps</span>
       <svg class="m-icon"><use href="#i-gridview"/></svg>
+      <span class="nav-text" data-i18n="navApps">Apps</span>
     </button>
     <button class="m-floatnav-item" id="openSettings" type="button" aria-label="Settings">
-      <span class="sr-only" data-i18n="navSettings">Settings</span>
       <svg class="m-icon"><use href="#i-settings"/></svg>
+      <span class="nav-text" data-i18n="navSettings">Settings</span>
     </button>
   </nav>
 

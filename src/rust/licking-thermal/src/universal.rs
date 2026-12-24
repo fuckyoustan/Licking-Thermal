@@ -243,8 +243,19 @@ pub fn init_thermal(action: &str) -> bool {
     if names.is_empty() {
         log("INFO", "init_thermal: no matching thermal service found in init files");
     }
+    let succeeded = init_thermal_control(action, &names);
+    if succeeded {
+        log("SUCCESS", &format!("init_thermal: {} done", action));
+    } else {
+        log("ERROR", &format!("init_thermal: {} had failed command(s)", action));
+    }
+    succeeded
+}
+
+/// Internal helper: start/stop thermal services. Returns true if all commands succeeded.
+fn init_thermal_control(action: &str, names: &[String]) -> bool {
     let mut succeeded = true;
-    for name in names.iter() {
+    for name in names {
         let result = if action == "stop" {
             run("setprop", &["ctl.stop", name])
         } else {
@@ -253,11 +264,6 @@ pub fn init_thermal(action: &str) -> bool {
         if !result {
             succeeded = false;
         }
-    }
-    if succeeded {
-        log("SUCCESS", &format!("init_thermal: {} done", action));
-    } else {
-        log("ERROR", &format!("init_thermal: {} had failed command(s)", action));
     }
     succeeded
 }
@@ -312,6 +318,17 @@ pub fn mqsas(action: &str) -> bool {
     if names.is_empty() {
         log("INFO", "mqsas: no matching miui/thermal service name found");
     }
+    let succeeded = mqsas_call_services(action, &names);
+    if succeeded {
+        log("SUCCESS", &format!("mqsas: {} done", action));
+    } else {
+        log("ERROR", &format!("mqsas: {} had failed command(s)", action));
+    }
+    succeeded
+}
+
+/// Internal helper: call mqsas service for each service name. Returns true if all calls succeeded.
+fn mqsas_call_services(action: &str, names: &[String]) -> bool {
     let mut succeeded = true;
     for name in names {
         if !run(
@@ -327,7 +344,7 @@ pub fn mqsas(action: &str) -> bool {
                 "i32",
                 "1",
                 "s16",
-                &name,
+                name,
                 "s16",
                 "/dev/null",
                 "i32",
@@ -336,11 +353,6 @@ pub fn mqsas(action: &str) -> bool {
         ) {
             succeeded = false;
         }
-    }
-    if succeeded {
-        log("SUCCESS", &format!("mqsas: {} done", action));
-    } else {
-        log("ERROR", &format!("mqsas: {} had failed command(s)", action));
     }
     succeeded
 }
@@ -384,20 +396,25 @@ pub fn hal_bind() {
     if files.is_empty() {
         log("WARNING", "hal_bind: no thermal/throttl library file found");
     }
-    let mut mounted = false;
-    for file in files {
-        if let Some(target) = file.to_str() {
-            if run("mount", &["--bind", &dummy, target]) {
-                mounted = true;
-            }
-        }
-    }
-    if mounted {
+    if hal_bind_mount_dummy(&dummy, &files) {
         write_file(HAL_MOUNT_MARKER, "1\n");
         log("SUCCESS", "hal_bind: done");
     } else {
         log("ERROR", "hal_bind: no thermal library mount succeeded");
     }
+}
+
+/// Internal helper: bind-mount dummy over thermal libraries. Returns true if any mount succeeded.
+fn hal_bind_mount_dummy(dummy: &str, files: &[PathBuf]) -> bool {
+    let mut mounted = false;
+    for file in files {
+        if let Some(target) = file.to_str() {
+            if run("mount", &["--bind", dummy, target]) {
+                mounted = true;
+            }
+        }
+    }
+    mounted
 }
 
 /// EvaAngelina
@@ -414,14 +431,7 @@ pub fn hal_umount() -> bool {
     if files.is_empty() {
         log("INFO", "hal_umount: no thermal/throttl library file found");
     }
-    let mut all_unmounted = true;
-    for file in files {
-        if let Some(target) = file.to_str() {
-            if !run("umount", &[target]) {
-                all_unmounted = false;
-            }
-        }
-    }
+    let all_unmounted = hal_umount_all(&files);
     if all_unmounted {
         if fs::remove_file(HAL_MOUNT_MARKER).is_err() && is_file(HAL_MOUNT_MARKER) {
             log("ERROR", "hal_umount: could not remove mount marker");
@@ -430,6 +440,19 @@ pub fn hal_umount() -> bool {
         log("SUCCESS", "hal_umount: done");
     } else {
         log("ERROR", "hal_umount: some thermal library mounts could not be removed");
+    }
+    all_unmounted
+}
+
+/// Internal helper: umount thermal libraries. Returns true if all umounts succeeded.
+fn hal_umount_all(files: &[PathBuf]) -> bool {
+    let mut all_unmounted = true;
+    for file in files {
+        if let Some(target) = file.to_str() {
+            if !run("umount", &[target]) {
+                all_unmounted = false;
+            }
+        }
     }
     all_unmounted
 }
@@ -462,7 +485,6 @@ pub fn cpu_online() {
     let mut woke = 0usize;
     for core in cores {
         if read_trim(&core) == "0" {
-            log("INFO", &format!("cpu_online: {} is offline, bringing online", core.display()));
             set_mode(&core, 0o644);
             echo(&core, "1");
             woke += 1;
@@ -503,9 +525,7 @@ pub fn fast_charge_scan(value: &str) -> bool {
         "INFO",
         &format!("fast_charge_scan: setting {} node(s) to '{}'", files.len(), value),
     );
-    for file in files {
-        put(&file, value);
-    }
+    fast_charge_scan_write(&files, value);
     let succeeded = scan_succeeded(failures_before, operation_failure_count());
     if succeeded {
         log("SUCCESS", &format!("fast_charge_scan: done (value={})", value));
@@ -513,6 +533,13 @@ pub fn fast_charge_scan(value: &str) -> bool {
         log("ERROR", &format!("fast_charge_scan: failed (value={})", value));
     }
     succeeded
+}
+
+/// Internal helper: write value to fast charge nodes.
+fn fast_charge_scan_write(files: &[PathBuf], value: &str) {
+    for file in files {
+        put(file, value);
+    }
 }
 
 /// DISABLE_PANIC block of service.sh.
