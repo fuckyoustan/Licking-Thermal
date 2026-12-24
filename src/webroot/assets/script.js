@@ -551,6 +551,55 @@ function setRowVisible(rowId, visible) {
   if (row) row.style.display = visible ? '' : 'none';
 }
 
+/* Tandai tile terakhir yang benar-benar tampil di tiap .m-card (termasuk baris
+   di dalam .m-pref-group) agar sudut bawah kartu selalu membulat meski ada
+   baris tersembunyi di bawahnya. */
+function refreshCardCorners() {
+  const isShown = (el) => getComputedStyle(el).display !== 'none';
+  document.querySelectorAll('.m-card').forEach((card) => {
+    card.querySelectorAll('.m-card-last').forEach((el) => el.classList.remove('m-card-last'));
+    let last = null;
+    Array.from(card.children).forEach((child) => {
+      if (!isShown(child)) return;
+      if (child.classList.contains('m-pref-group')) {
+        Array.from(child.children).forEach((row) => {
+          if (isShown(row)) last = row;
+        });
+      } else {
+        last = child;
+      }
+    });
+    if (last) last.classList.add('m-card-last');
+  });
+}
+
+function observeCardCorners() {
+  refreshCardCorners();
+  let pending = false;
+  const schedule = () => {
+    if (pending) return;
+    pending = true;
+    requestAnimationFrame(() => {
+      pending = false;
+      refreshCardCorners();
+    });
+  };
+  const observer = new MutationObserver((muts) => {
+    for (const m of muts) {
+      if (m.type === 'childList' || m.attributeName === 'style' || m.attributeName === 'hidden') {
+        schedule();
+        break;
+      }
+    }
+  });
+  observer.observe(document.body, {
+    subtree: true,
+    childList: true,
+    attributes: true,
+    attributeFilter: ['style', 'hidden'],
+  });
+}
+
 
 function updateFastChargeVisibility(modeVal) {
   const chargeRow = document.getElementById("charge-row");
@@ -1209,6 +1258,7 @@ function applyBlurState(enabled, mode) {
 async function init() {
   const savedLang = localStorage.getItem('licking_lang') || 'en';
   loadLanguage(savedLang);
+  observeCardCorners();
 
   /* --- komponen dropdown miuix --- */
   dropdowns['mode-select'] = new MiuixDropdown('mode-select', async (value) => {

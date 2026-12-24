@@ -259,24 +259,28 @@ button:disabled, input:disabled { cursor: not-allowed; opacity: .5; }
 }
 .m-card > :first-child { border-top-left-radius: var(--m-radius-card); border-top-right-radius: var(--m-radius-card); }
 .m-card > :last-child { border-bottom-left-radius: var(--m-radius-card); border-bottom-right-radius: var(--m-radius-card); }
-/* row tersembunyi (mis. #blur-mode-group saat blur off) tetap :last-child —
-   kembalikan radius bulat ke row terakhir yang benar-benar tampil */
-.m-card > .m-pref:not(:has(~ .m-pref)):not(:has(~ .m-pref-group)):not(:has(~ #blur-mode-group)),
-.m-card > .m-pref-group:not(:has(~ .m-pref)):not(:has(~ #blur-mode-group)),
-.m-card > #blur-mode-group:not(:has(~ .m-pref)):not(:has(~ #blur-mode-group)) {
+/* tile terakhir yang benar-benar tampil (ditandai script.js) tetap membulat
+   walau baris sesudahnya tersembunyi (mis. #policy-row-wrapper, #charge-row,
+   #blur-mode-group saat blur off) */
+.m-card > .m-card-last,
+.m-card > .m-pref-group > .m-pref.m-card-last {
   border-bottom-left-radius: var(--m-radius-card);
   border-bottom-right-radius: var(--m-radius-card);
 }
-/* wrapper bersarang (pref-group di settings global & per-app, blur-mode-group):
-   satu tile; anaknya dipisah hairline ringan */
-.m-card > .m-pref-group,
+/* blur-mode-group: satu tile berisi dropdown Blur Mode */
 .m-card > #blur-mode-group {
   background: var(--m-surface-container); border-radius: var(--m-inner); overflow: hidden;
 }
-.m-card > .m-pref-group > .m-pref,
-.m-card > #blur-mode-group > .m-pref { border-bottom: 1px solid var(--m-divider); opacity: 1; }
-.m-card > .m-pref-group > .m-pref:last-child,
-.m-card > #blur-mode-group > .m-pref:last-child { border-bottom: 0; }
+.m-card > #blur-mode-group > .m-pref { opacity: 1; }
+/* grup per-app (Prefs): tiap baris jadi tile terpisah bergap 2px,
+   sama seperti card lainnya — tanpa hairline divider */
+.m-card > .m-pref-group {
+  display: flex; flex-direction: column; gap: var(--m-gap);
+  background: transparent; border-radius: 0; overflow: visible;
+}
+.m-card > .m-pref-group > .m-pref {
+  background: var(--m-surface-container); border-radius: var(--m-inner); opacity: 1;
+}
 /* dev card: tetap satu tile biasa */
 .m-card.m-devcard { background: var(--m-surface-container); }
 
