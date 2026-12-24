@@ -259,6 +259,15 @@ button:disabled, input:disabled { cursor: not-allowed; opacity: .5; }
 }
 .m-card > :first-child { border-top-left-radius: var(--m-radius-card); border-top-right-radius: var(--m-radius-card); }
 .m-card > :last-child { border-bottom-left-radius: var(--m-radius-card); border-bottom-right-radius: var(--m-radius-card); }
+/* row tersembunyi (mis. #blur-mode-group saat blur off) tetap :last-child —
+   kembalikan radius bulat ke row terakhir yang benar-benar tampil */
+.m-card > .m-pref:has(+ .m-pref) {
+  /* row yang masih punya saudara .m-pref setelahnya */
+}
+.m-card > .m-pref:not(:has(~ .m-pref)) {
+  border-bottom-left-radius: var(--m-radius-card);
+  border-bottom-right-radius: var(--m-radius-card);
+}
 /* wrapper bersarang (pref-group di settings global & per-app, blur-mode-group):
    satu tile; anaknya dipisah hairline ringan */
 .m-card > .m-pref-group,
