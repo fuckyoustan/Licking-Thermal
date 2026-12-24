@@ -39,6 +39,7 @@
   --m-smalltitle: var(--pp-primary);
   --m-outline: var(--pp-outline);
   --m-divider: var(--pp-muted);
+  --m-muted: var(--pp-muted);
   --m-switch-off: var(--pp-surface-highest);
   --m-dim: rgba(0,0,0,0.55);
   --m-primary-press: #b295f4;
@@ -114,6 +115,7 @@ html[data-monet="on"] {
 
   /* garis, kontrol & tombol */
   --m-divider: var(--outlineVariant, #948f99);
+  --m-muted: var(--onSurfaceVariant, #cac4d0);
   --m-switch-off: var(--surfaceVariant, #36343b);
   --m-secondary-variant: var(--secondaryContainer, #4a4458);
   --m-on-secondary-variant: var(--onSecondaryContainer, #e8def8);
