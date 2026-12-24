@@ -261,10 +261,9 @@ button:disabled, input:disabled { cursor: not-allowed; opacity: .5; }
 .m-card > :last-child { border-bottom-left-radius: var(--m-radius-card); border-bottom-right-radius: var(--m-radius-card); }
 /* row tersembunyi (mis. #blur-mode-group saat blur off) tetap :last-child —
    kembalikan radius bulat ke row terakhir yang benar-benar tampil */
-.m-card > .m-pref:has(+ .m-pref) {
-  /* row yang masih punya saudara .m-pref setelahnya */
-}
-.m-card > .m-pref:not(:has(~ .m-pref)) {
+.m-card > .m-pref:not(:has(~ .m-pref)):not(:has(~ .m-pref-group)):not(:has(~ #blur-mode-group)),
+.m-card > .m-pref-group:not(:has(~ .m-pref)):not(:has(~ #blur-mode-group)),
+.m-card > #blur-mode-group:not(:has(~ .m-pref)):not(:has(~ #blur-mode-group)) {
   border-bottom-left-radius: var(--m-radius-card);
   border-bottom-right-radius: var(--m-radius-card);
 }
