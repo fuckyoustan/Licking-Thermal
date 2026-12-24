@@ -117,6 +117,19 @@ ui_print ""
 ui_print "======================================"
 ui_print "             FINALIZATION              "
 ui_print "======================================"
+touch "$MODPATH/skip_mountify"
+if [ "$KSU" = "true" ] || [ "$APATCH" = "true" ]; then
+    ui_print " Configuring systemless mount"
+    touch "$MODPATH/skip_mount"
+    BIN_PATH="/data/adb/modules/LickingT/system/bin"
+    manager_paths="/data/adb/ap/bin /data/adb/ksu/bin"
+    for dir in $manager_paths; do
+        [ -d "$dir" ] && {
+            ln -sf "$BIN_PATH/LickT" "$dir/LickT"
+            ui_print "  + $dir/LickT -> $BIN_PATH/LickT"
+        }
+    done
+fi
 ui_print " Installation completed successfully"
 ui_print " Completed at : $(date '+%d %b %Y - %H:%M %Z')"
 ui_print " Dont forget to join my telegram channel"
