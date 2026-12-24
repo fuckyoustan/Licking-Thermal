@@ -370,7 +370,7 @@ const infoContentFallback = {
   aggressive: { title: "Aggressive Mode", text: "Highly recommended for a performance boost." },
   modeOptions: { title: "Operation Mode", text: "Auto: Selected apps only.\nStatic: Always on." },
   zonePolicy: { title: "Thermal Policy", text: "Sets how the system reacts to temps." },
-  thermalZone: { title: "Thermal Zone", text: "Disable: Disable thermal zone spoofing.\nSpoof to 30°C: Spoof thermal zone temperature to 30°C." },
+  thermalZone: { title: "Thermal Zone", text: "Kill Thermal Zone: Kill all thermal zones.\nSpoof to 30°C: Spoof thermal zone temperature to 30°C." },
   kernelPanic: { title: "Disable Kernel Panic", text: "Prevents random reboots by ignoring minor system crashes. Useful for fixing stability issues." },
   fastCharge: { title: "Fast Charge", text: "Turns off some temperature sensors to force maximum charging speed." },
   disableHal: { title: "Disable Thermal HAL", text: "Stops hardware thermal services. Only available when Aggressive Mode is ON. Uses bind mounts." }
@@ -1250,7 +1250,7 @@ async function init() {
     appConfigs[currentEditingPkg].zone = value;
     appConfigs[currentEditingPkg].isCustomized = true;
     await saveAppConfigs();
-    const zoneText = value === '1' ? 'Disable' : 'Spoof to 30°C';
+    const zoneText = value === '1' ? 'Kill Thermal Zone' : 'Spoof to 30°C';
     toast(`Thermal Zone: ${zoneText}`);
     setRowVisible('as-policy-row-wrapper', value !== "1");
   });

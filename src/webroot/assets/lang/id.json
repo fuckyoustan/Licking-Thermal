@@ -96,7 +96,7 @@
     },
     "thermalZone": {
       "title": "Zona Termal",
-      "text": "Kill thermal zone: Mematikan semua thermal zone.\nSpoof to 30°C: Memanipulasi suhu zona termal menjadi 30°C."
+      "text": "Kill Thermal Zone: Mematikan semua thermal zone.\nSpoof to 30°C: Memanipulasi suhu zona termal menjadi 30°C."
     },
     "disableHal": {
       "title": "Nonaktifkan Thermal HAL",

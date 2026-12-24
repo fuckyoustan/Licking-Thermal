@@ -288,13 +288,13 @@ button:disabled, input:disabled { cursor: not-allowed; opacity: .5; }
 /* ============ PREFERENCE ROW (pingpimp row: min-height 62, pad 20) ============ */
 .m-pref {
   min-height: 62px;
-  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px;
   padding: 15px var(--m-pref-pad);
   position: relative;
   transition: background .18s var(--m-ease);
 }
 .m-pref:active:not(.m-pref-nonclickable) { background: var(--m-surface-container-highest); }
-.m-pref-text { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; align-self: stretch; }
+.m-pref-text { flex: 1 1 120px; min-width: 0; display: flex; flex-direction: column; justify-content: center; align-self: stretch; }
 .m-pref-title {
   font-size: 16px; font-weight: 500; color: var(--m-on-surface);
   display: flex; align-items: center; gap: 6px;
@@ -349,11 +349,11 @@ html[data-monet="on"] .m-switch input:not(:checked) + .m-switch-track + .m-switc
 /* ============ DROPDOWN PREFERENCE (pil pingpimp) ============ */
 .m-dd {
   display: flex; align-items: center; justify-content: center; gap: 4px;
-  flex-shrink: 0; max-width: 55%;
+  flex-shrink: 0; max-width: 100%; margin-left: auto;
   min-height: 44px;
   background: var(--m-surface-container-high);
   border-radius: 100px;
-  padding: 8px 12px;
+  padding: 8px 10px;
   color: var(--m-on-surface);
   font-size: 14px;
   transition: background .15s var(--m-ease);
@@ -706,8 +706,8 @@ body.blur-on.blur-progressive .m-floatnav::after {
 @media (max-width: 360px) {
   .m-dd-val { font-size: 13px; }
   .m-pref-title { font-size: 15px; }
-  .m-pref { padding-inline: 14px; gap: 10px; }
-  .m-dd { max-width: 48%; padding-inline: 10px; }
+  .m-pref { padding-inline: 14px; gap: 8px 10px; }
+  .m-dd { padding-inline: 10px; }
 }
 
 /* reduced motion */
