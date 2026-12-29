@@ -797,6 +797,80 @@ Window #2 Window{2 u0 com.game.alpha/.Main}
 mod recovery_tests {
     use super::*;
     #[test]
+    fn interrupted_balance_resumes_queue_and_vendor() {
+        use crate::recovery::{tests::sample, Op};
+        let dir = crate::recovery::tests::dir("restart");
+        let mut store = Store::open(&dir, "id", "one", true).unwrap();
+        store.initialize(|| vec![sample()]).unwrap();
+        store.supplement(Vec::new).unwrap();
+        store.publish("boot", b"one").unwrap();
+        store
+            .save(
+                Kind::Queue,
+                &[Entry::new(
+                    Op::Node,
+                    "/sys/devices/block/sda/queue/iostats",
+                    "1",
+                    0o644,
+                    "0",
+                )],
+            )
+            .unwrap();
+        store
+            .persistent()
+            .unwrap()
+            .save(
+                Kind::Vendor,
+                &[Entry::new(Op::Vendor, "config", "1:2", 0, "hidden")],
+            )
+            .unwrap();
+        let mut r = Recovery::new(store);
+        assert!(r.ready());
+        r.return_to_balance();
+        r.io_queue.restore(&r.store, |_| false);
+        drop(r);
+        let r = Recovery::new(Store::open(&dir, "id", "one", true).unwrap());
+        assert_eq!(r.state(false), "RestoreFailed");
+        assert_eq!(r.io_queue.job, Job::Pending);
+        assert!(!r.persistent.as_ref().unwrap().ready());
+    }
+    #[test]
+    fn game_exit_retries_latest_policy_after_journal_failure() {
+        use crate::recovery::Op;
+        let dir = crate::recovery::tests::dir("game-policy");
+        let mut r = Recovery::new(Store::open(&dir, "id", "boot", true).unwrap());
+        let plan = |_: &Store, v: &str| {
+            vec![Entry::new(
+                Op::Node,
+                "/sys/devices/virtual/thermal/thermal_zone0/policy",
+                "fair_share",
+                0o644,
+                v,
+            )]
+        };
+        assert!(r.policy_with("user_space", plan, |_| true, |_| true));
+        r.profile = plan(&r.store, "power_allocator");
+        r.return_to_balance();
+        r.queue(true, false);
+        assert!(!r.policy_with("step_wise", plan, |_| -> bool { panic!() }, |_| panic!()));
+        assert!(r.retry_with(
+            Instant::now(),
+            |s| {
+                s.profile.clear();
+                Job::Done
+            },
+            |_| panic!()
+        ));
+        fs::create_dir(dir.join("pending.tmp")).unwrap();
+        assert!(!r.policy_with("step_wise", plan, |_| -> bool { panic!() }, |_| true));
+        assert!(r.last_policy.is_empty());
+        fs::remove_dir(dir.join("pending.tmp")).unwrap();
+        assert!(!r.policy_with("step_wise", plan, |_| false, |_| true));
+        assert!(r.last_policy.is_empty());
+        assert!(r.policy_with("step_wise", plan, |_| true, |_| true));
+        assert_eq!(r.last_policy, "step_wise");
+    }
+    #[test]
     fn boot_lifecycle() {
         let dir = crate::recovery::tests::dir("boot-once");
         let mut writes = 0;
@@ -805,6 +879,7 @@ mod recovery_tests {
             store
                 .initialize(|| vec![crate::recovery::tests::sample()])
                 .unwrap();
+            store.supplement(Vec::new).unwrap();
             let mut r = Recovery::new(store);
             if r.claim_boot().unwrap() {
                 let entries = crate::ops::QUEUE
@@ -828,6 +903,7 @@ mod recovery_tests {
                     },
                     |_| false
                 ));
+                assert!(r.commit_boot());
             }
             assert!(r.ready());
             assert_eq!(writes, 4);
@@ -883,7 +959,7 @@ mod recovery_tests {
                         reads += 1;
                         vec![]
                     },
-                    |_| panic!(),
+                    |_| -> bool { panic!() },
                     |_| panic!()
                 ));
             }
@@ -1091,26 +1167,31 @@ impl GlobalNodes {
             self.job = Job::Done;
         }
     }
-    fn start(
+    fn start<A: Into<balance::Apply>>(
         &mut self,
         store: &Store,
         entries: Vec<Entry>,
-        apply: impl FnMut(&Entry) -> bool,
+        apply: impl FnMut(&Entry) -> A,
         undo: impl FnMut(&Entry) -> bool,
     ) -> bool {
         if self.job != Job::Done || !self.entries.is_empty() {
             return false;
         }
+        if entries.is_empty() {
+            return self.kind == Kind::Queue;
+        }
         if !balance::run_batch(store, self.kind, &mut self.entries, entries, apply, undo) {
             self.queue();
+            return self.kind == Kind::Queue && self.job == Job::Done;
         }
-        self.job == Job::Done
+        true
     }
 }
 struct Recovery {
     io_queue: GlobalNodes,
     policy: GlobalNodes,
     last_policy: String,
+    policy_retry: Option<(String, Instant)>,
     prepared: bool,
     persistent: Option<crate::persistent::Persistent>,
     store: Store,
@@ -1151,11 +1232,14 @@ impl Recovery {
             .persistent()
             .map(crate::persistent::Persistent::load)
             .ok();
-        let blocked = store.baseline_blocked || persistent.is_none();
-        Self {
+        let blocked = store.baseline_blocked
+            || persistent.is_none()
+            || (!store.has_supplement() && persistent.as_ref().is_some_and(|p| p.has_records()));
+        let mut recovery = Self {
             io_queue: GlobalNodes::load(&store, Kind::Queue),
             policy: GlobalNodes::load(&store, Kind::Policy),
             last_policy: String::new(),
+            policy_retry: None,
             prepared: false,
             persistent,
             store,
@@ -1167,18 +1251,45 @@ impl Recovery {
             blocked,
             next: None,
             failures: 0,
+        };
+        if recovery.io_queue.entries.is_empty()
+            && !recovery
+                .persistent
+                .as_ref()
+                .is_some_and(|p| p.has_records())
+        {
+            return recovery;
         }
+        if fs::read_to_string(recovery.store.dir.join("boot"))
+            .ok()
+            .as_ref()
+            != Some(&recovery.store.boot)
+        {
+            recovery.queue_boot_restore();
+        }
+        recovery
     }
 
     fn claim_boot(&self) -> io::Result<bool> {
         match fs::read_to_string(self.store.dir.join("boot")) {
-            Ok(id) if id == self.store.boot => return Ok(false),
+            Ok(id) if id == self.store.boot || id == format!("restore:{}", self.store.boot) => {
+                return Ok(false)
+            }
             Ok(_) => (),
             Err(e) if e.kind() == io::ErrorKind::NotFound => (),
             Err(e) => return Err(e),
         }
-        self.store.publish("boot", self.store.boot.as_bytes())?;
+        self.mark_restore()?;
         Ok(true)
+    }
+    fn mark_restore(&self) -> io::Result<()> {
+        self.store
+            .publish("boot", format!("restore:{}", self.store.boot).as_bytes())
+    }
+    fn commit_boot(&self) -> bool {
+        self.store
+            .publish("boot", self.store.boot.as_bytes())
+            .is_ok()
     }
     fn boot_once(&mut self) -> bool {
         match self.claim_boot() {
@@ -1197,26 +1308,49 @@ impl Recovery {
             balance::apply_node,
             balance::restore_node,
         ) && self.persistent.as_mut().is_some_and(|p| p.vendor())
+            && self.commit_boot()
     }
     fn return_to_balance(&mut self) {
+        if (!self.io_queue.entries.is_empty()
+            || self.persistent.as_ref().is_some_and(|p| p.has_records()))
+            && self.mark_restore().is_err()
+        {
+            self.blocked = true;
+        }
+        self.queue_boot_restore();
+    }
+    fn queue_boot_restore(&mut self) {
         self.io_queue.queue();
         if let Some(p) = self.persistent.as_mut() {
             p.queue(true);
         }
     }
     fn sync_policy(&mut self, policy: &str) -> bool {
-        self.policy_with(
+        let now = Instant::now();
+        if self
+            .policy_retry
+            .as_ref()
+            .is_some_and(|(name, time)| name == policy && now < *time)
+        {
+            return false;
+        }
+        let ok = self.policy_with(
             policy,
             |s, v| crate::ops::plan_global(&s.baseline, Some(v)),
             balance::apply_node,
             balance::restore_node,
-        )
+        );
+        self.policy_retry = (!ok).then(|| (policy.into(), now + Duration::from_secs(60)));
+        if !ok {
+            warn_once("zpolicy", "global policy was not applied; retry scheduled");
+        }
+        ok
     }
-    fn policy_with(
+    fn policy_with<A: Into<balance::Apply>>(
         &mut self,
         policy: &str,
         plan: impl FnOnce(&Store, &str) -> Vec<Entry>,
-        apply: impl FnMut(&Entry) -> bool,
+        apply: impl FnMut(&Entry) -> A,
         mut undo: impl FnMut(&Entry) -> bool,
     ) -> bool {
         if !self.ready() {
@@ -1300,8 +1434,11 @@ impl Recovery {
             return;
         }
         self.prepared = true;
-        if (daemon && !self.boot_once()) || !self.sync_policy(&read_trim(ZPOLICY)) {
+        if daemon && !self.boot_once() {
             self.return_to_balance();
+            self.retry(Instant::now());
+        }
+        if self.ready() && !self.sync_policy(&read_trim(ZPOLICY)) && !self.ready() {
             self.retry(Instant::now());
         }
     }
@@ -1530,7 +1667,7 @@ pub fn run_command(command: &str, args: &[String]) -> i32 {
         return 1;
     }
     if command == "balance" {
-        return exit_code(report(r.state(false)));
+        return exit_code(report(r.state(false)) && r.policy_retry.is_none());
     }
     let policy = args.get(2).map(String::as_str).unwrap_or_default();
     let zone = args

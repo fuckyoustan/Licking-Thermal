@@ -161,8 +161,16 @@ fn discover() -> Vec<Entry> {
     }
     entries
 }
-pub fn guarded(e: &Entry, now: Option<String>, write: impl FnOnce(&Entry) -> bool) -> bool {
-    now.as_ref() == Some(&e.guard) && write(e)
+fn guarded(
+    e: &Entry,
+    now: Option<String>,
+    write: impl FnOnce(&Entry) -> balance::Apply,
+) -> balance::Apply {
+    if now.as_ref() == Some(&e.guard) {
+        write(e)
+    } else {
+        balance::Apply::Skipped
+    }
 }
 
 fn restore_each(
@@ -304,10 +312,13 @@ mod tests {
     #[test]
     fn replug_before_write() {
         let mut writes = 0;
-        assert!(!guarded(&item("old"), Some("plug2".into()), |_| {
-            writes += 1;
-            true
-        }));
+        assert_eq!(
+            guarded(&item("old"), Some("plug2".into()), |_| {
+                writes += 1;
+                balance::Apply::Applied
+            }),
+            balance::Apply::Skipped
+        );
         assert_eq!(writes, 0);
     }
     fn item(name: &str) -> Entry {

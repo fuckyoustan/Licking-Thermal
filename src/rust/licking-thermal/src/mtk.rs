@@ -200,6 +200,33 @@ mod tests {
         }
     }
     #[test]
+    fn interrupted_keys_only_replay_uncancelled_attempts() {
+        use crate::recovery::{
+            tests::{dir, sample},
+            Kind, Store,
+        };
+        use std::io::Write;
+        let commands = commands(PPM, "2 1\n3 1\n4 1\n6 1\n7 1", true);
+        for n in 1..=commands.len() {
+            for cancelled in 0..=n {
+                let root = dir("partial-ppm");
+                let mut s = Store::open(&root, "id", "boot", true).unwrap();
+                s.initialize(|| vec![sample()]).unwrap();
+                let mut journal = s.batch(Kind::Profile, &commands).unwrap();
+                journal
+                    .write_all(format!("{}{}", "+".repeat(n), "-".repeat(cancelled)).as_bytes())
+                    .unwrap();
+                drop(journal);
+                drop(s);
+                let reopened = Store::open(&root, "id", "boot", false).unwrap();
+                assert_eq!(
+                    reopened.session(Kind::Profile).unwrap(),
+                    commands[..n - cancelled]
+                );
+            }
+        }
+    }
+    #[test]
     fn partial_keys() {
         let root = crate::recovery::tests::dir("keys");
         let mut s = crate::recovery::Store::open(&root, "id", "boot", true).unwrap();

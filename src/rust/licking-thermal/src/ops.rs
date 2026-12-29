@@ -76,6 +76,13 @@ fn target<'a>(p: &str, current: &str, aggressive: bool, policy: &'a str) -> Opti
         return None;
     }
     let name = p.rsplit('/').next()?;
+    if p.contains("msm_thermal") && name == "enabled" {
+        return match current {
+            "Y" => Some("N"),
+            "1" => Some("0"),
+            _ => None,
+        };
+    }
     if name == "policy" {
         return (policy_name(policy) && policy_name(current)).then_some(policy);
     }
@@ -187,7 +194,9 @@ pub fn discover(caps: &Caps) -> Vec<Entry> {
         }
         if known_node(p) {
             let original = read_trim(p);
-            if target(p, &original, false, "step_wise").is_some() {
+            if target(p, &original, false, "step_wise").is_some()
+                || (p.contains("msm_thermal") && matches!(original.as_str(), "N" | "0"))
+            {
                 entries.push(Entry::new(Op::Node, p, &original, mode, ""));
                 continue;
             }
@@ -206,8 +215,11 @@ pub fn discover(caps: &Caps) -> Vec<Entry> {
 
 fn snapshot(e: &mut Entry, mode: u32, value: String, id: &str) -> bool {
     if e.op == Op::Node {
-        if target(&e.path, &value, false, "step_wise").is_none() {
+        let Some(next) = target(&e.path, &value, false, "step_wise") else {
             return false;
+        };
+        if e.path.contains("msm_thermal") {
+            e.applied = next.into();
         }
         e.value = value;
     }
@@ -275,7 +287,12 @@ fn plan_selected<'a>(
             continue;
         }
         if base.op == Op::Node && (!zone || !kill || p.ends_with("/policy")) {
-            if let Some(v) = target(p, &e.value, aggressive, policy) {
+            let planned = if p.contains("msm_thermal") && p.ends_with("/enabled") {
+                Some("")
+            } else {
+                target(p, &e.value, aggressive, policy)
+            };
+            if let Some(v) = planned {
                 e.applied = v.into();
                 if kill && zone {
                     e.guard = "kill".into();
@@ -319,6 +336,16 @@ fn plan_selected<'a>(
 #[cfg(test)]
 mod node_tests {
     use super::*;
+    #[test]
+    fn msm_only_accepts_legacy_transitions() {
+        let path = QCOM[1];
+        for v in ["2", "enabled", "disabled", "N", "0"] {
+            assert_eq!(target(path, v, true, ""), None);
+        }
+        let mut e = Entry::new(Op::Node, path, "Y", 0o644, "N");
+        assert!(snapshot(&mut e, 0o644, "1".into(), "dev"));
+        assert_eq!(e.applied, "0");
+    }
     #[test]
     fn chip_paths() {
         assert_eq!(KGSL.len(), 9);

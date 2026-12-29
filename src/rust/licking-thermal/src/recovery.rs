@@ -107,7 +107,7 @@ impl Entry {
             Op::Joyose => {
                 p == crate::persistent::PACKAGE
                     && self.value == "installed"
-                    && self.applied == "absent"
+                    && matches!(self.applied.as_str(), "absent" | "attempt")
                     && field(&self.guard)
             }
             Op::Report => {
@@ -254,10 +254,16 @@ impl Store {
                 store.baseline.extend(entries);
                 store.supplemented = true;
             }
-            Ok(None) if !dir.join("extended").try_exists()? => (),
+            Ok(None)
+                if ["extended", "boot", "queue", "policy"]
+                    .iter()
+                    .all(|name| matches!(dir.join(name).try_exists(), Ok(false))) => {}
             _ => store.baseline_blocked = true,
         }
         Ok(store)
+    }
+    pub fn has_supplement(&self) -> bool {
+        self.supplemented
     }
     pub fn supplement(&mut self, discover: impl FnOnce() -> Vec<Entry>) -> io::Result<()> {
         if self.baseline_blocked || self.baseline.is_empty() {
@@ -523,6 +529,12 @@ pub mod tests {
         assert!(Store::open(&root, "id", "b", true).is_err());
         fs::remove_file(root.join("supplement")).unwrap();
         assert!(Store::open(&root, "id", "b", true).is_err());
+        fs::remove_file(root.join("extended")).unwrap();
+        for name in ["boot", "queue", "policy"] {
+            fs::write(root.join(name), "b").unwrap();
+            assert!(Store::open(&root, "id", "b", true).is_err());
+            fs::remove_file(root.join(name)).unwrap();
+        }
     }
     #[test]
     fn crash_before_first_change_does_not_replay_plan() {

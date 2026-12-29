@@ -2,6 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use crate::balance::Apply;
 use crate::recovery::{invalid, Entry, Op, Store};
 use crate::util::*;
 use std::io;
@@ -110,7 +111,7 @@ pub fn service_state(name: &str) -> String {
         .into()
 }
 const MQ: &str = "miui.mqsas.IMQSNative";
-fn control(e: &Entry, start: bool) -> bool {
+fn control(e: &Entry, start: bool) -> Apply {
     let name = e.path.as_str();
     let (from, to, cmd) = if start {
         ("stopped", "running", "ctl.start")
@@ -119,10 +120,10 @@ fn control(e: &Entry, start: bool) -> bool {
     };
     let before = service_state(name);
     if start && before == to {
-        return true;
+        return Apply::Applied;
     }
     if before != from {
-        return false;
+        return Apply::Skipped;
     }
     let sent = if e.guard == "mqsas" {
         run(
@@ -149,22 +150,22 @@ fn control(e: &Entry, start: bool) -> bool {
         run("setprop", &[cmd, name])
     };
     if !sent {
-        return false;
+        return Apply::Failed;
     }
     for _ in 0..10 {
         std::thread::sleep(std::time::Duration::from_millis(50));
         if service_state(name) == to {
-            return true;
+            return Apply::Applied;
         }
     }
-    false
+    Apply::Failed
 }
 fn restart(entries: &mut Vec<Entry>, mut start: impl FnMut(&Entry) -> bool) -> bool {
     entries.retain(|e| e.op != Op::Service || !start(e));
     !entries.iter().any(|e| e.op == Op::Service)
 }
 pub fn restore_services(entries: &mut Vec<Entry>) -> bool {
-    restart(entries, |e| control(e, true))
+    restart(entries, |e| control(e, true) == Apply::Applied)
 }
 
 fn override_state(report: &str) -> Option<String> {
@@ -188,28 +189,28 @@ fn override_state(report: &str) -> Option<String> {
 fn status() -> Option<String> {
     override_state(&run_out("dumpsys", &["thermalservice"]))
 }
-fn set_override(e: &Entry, restore: bool) -> bool {
+fn set_override(e: &Entry, restore: bool) -> Apply {
     let (from, to) = if restore {
         (&e.applied, &e.value)
     } else {
         (&e.value, &e.applied)
     };
     let prior = status();
-    if prior.as_ref() == Some(to) {
-        return true;
+    if restore && prior.as_ref() == Some(to) {
+        return Apply::Applied;
     }
     if prior.as_ref() != Some(from) {
-        return false;
+        return Apply::Skipped;
     }
     let sent = if to == "reset" {
         run("cmd", &["thermalservice", "reset"])
     } else {
         run("cmd", &["thermalservice", "override-status", to])
     };
-    sent && status().as_ref() == Some(to)
+    (sent && status().as_ref() == Some(to)).into()
 }
 pub fn restore_override(entries: &mut Vec<Entry>) {
-    entries.retain(|e| e.op != Op::Override || !set_override(e, true));
+    entries.retain(|e| e.op != Op::Override || set_override(e, true) != Apply::Applied);
 }
 pub fn mount_path(op: Op, p: &str) -> bool {
     match op {
@@ -319,29 +320,31 @@ pub fn extend_plan(
 pub fn undo(store: &Store, e: &Entry) -> bool {
     match e.op {
         Op::Spoof | Op::Hal => restore_mounts(store, &mut vec![e.clone()]),
-        Op::Service => control(e, true),
-        Op::Override => set_override(e, true),
+        Op::Service => control(e, true) == Apply::Applied,
+        Op::Override => set_override(e, true) == Apply::Applied,
         _ => crate::balance::restore_node(e),
     }
 }
-pub fn apply(store: &Store, e: &Entry) -> bool {
+pub fn apply(store: &Store, e: &Entry) -> Apply {
     match e.op {
         Op::Spoof | Op::Hal => {
-            mount_state(store, e) == Mount::Absent
-                && run(
-                    "mount",
-                    &[
-                        "--bind",
-                        &store.dir.join(source(e.op)).to_string_lossy(),
-                        &e.path,
-                    ],
-                )
-                && mount_state(store, e) == Mount::Owned
+            if mount_state(store, e) != Mount::Absent {
+                return Apply::Skipped;
+            }
+            (run(
+                "mount",
+                &[
+                    "--bind",
+                    &store.dir.join(source(e.op)).to_string_lossy(),
+                    &e.path,
+                ],
+            ) && mount_state(store, e) == Mount::Owned)
+                .into()
         }
         Op::Service => control(e, false),
         Op::Override => set_override(e, false),
         Op::Node | Op::Mode | Op::Command => crate::balance::apply_node(e),
-        Op::Charge | Op::Report | Op::Vendor | Op::Joyose => false,
+        Op::Charge | Op::Report | Op::Vendor | Op::Joyose => Apply::Skipped,
     }
 }
 

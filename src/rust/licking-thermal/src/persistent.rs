@@ -7,21 +7,69 @@ pub const PACKAGE: &str = "com.xiaomi.joyose";
 pub const FILES: [&str; 3] = ["config", "thermal.dump", "thermal_history.dump"];
 const ROOT: &str = "/data/vendor/thermal";
 
+#[cfg(any(target_os = "android", target_os = "linux"))]
+fn move_exclusive(from: &Path, to: &Path) -> bool {
+    use std::ffi::{c_long, CString};
+    use std::os::unix::ffi::OsStrExt;
+    // Android API 21 lacks the libc renameat2 wrapper. A kernel without
+    // RENAME_NOREPLACE must leave the original in place.
+    #[cfg(any(target_arch = "aarch64", target_arch = "riscv64"))]
+    const RENAMEAT2: c_long = 276;
+    #[cfg(target_arch = "arm")]
+    const RENAMEAT2: c_long = 382;
+    #[cfg(target_arch = "x86_64")]
+    const RENAMEAT2: c_long = 316;
+    #[cfg(target_arch = "x86")]
+    const RENAMEAT2: c_long = 353;
+    unsafe extern "C" {
+        fn syscall(number: c_long, ...) -> c_long;
+    }
+    let (Ok(from), Ok(to)) = (
+        CString::new(from.as_os_str().as_bytes()),
+        CString::new(to.as_os_str().as_bytes()),
+    ) else {
+        return false;
+    };
+    const AT_FDCWD: c_long = -100;
+    // Both NUL-terminated buffers live through this synchronous call.
+    unsafe {
+        syscall(
+            RENAMEAT2,
+            AT_FDCWD,
+            from.as_ptr(),
+            AT_FDCWD,
+            to.as_ptr(),
+            1 as c_long,
+        ) == 0
+    }
+}
+#[cfg(windows)]
+fn move_exclusive(from: &Path, to: &Path) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    unsafe extern "system" {
+        fn MoveFileW(from: *const u16, to: *const u16) -> i32;
+    }
+    let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
+    unsafe { MoveFileW(wide(from).as_ptr(), wide(to).as_ptr()) != 0 }
+}
 fn transfer(from: &Path, to: &Path, owns: impl Fn(&Path) -> bool) -> bool {
-    if fs::symlink_metadata(to).is_ok() {
-        if !owns(to) {
-            return false;
-        }
-        if matches!(from.try_exists(), Ok(false)) {
-            return true;
-        }
-    } else if !owns(from) || fs::hard_link(from, to).is_err() {
+    let absent = |p: &Path| {
+        fs::symlink_metadata(p).is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
+    };
+    if absent(to) && (!owns(from) || !move_exclusive(from, to)) {
         return false;
     }
-    if !owns(to) || !owns(from) {
+    if !owns(to) || !absent(from) {
         return false;
     }
-    fs::remove_file(from).is_ok() && owns(to)
+    #[cfg(unix)]
+    if !to
+        .parent()
+        .is_some_and(|dir| fs::File::open(dir).and_then(|f| f.sync_all()).is_ok())
+    {
+        return false;
+    }
+    true
 }
 fn move_vendor(e: &Entry, restore: bool) -> bool {
     let dir = Path::new(ROOT);
@@ -85,28 +133,20 @@ fn joyose_entry((guard, installed): (String, bool)) -> Option<Entry> {
     e.guard = guard;
     installed.then_some(e)
 }
-fn change_package(e: &Entry, restore: bool) -> bool {
+fn restore_package(e: &Entry) -> bool {
     let Some((id, installed)) = query() else {
         return false;
     };
     if id != e.guard {
         return false;
     }
-    if installed == restore {
+    if installed {
         return true;
     }
-    if restore {
-        run(
-            "cmd",
-            &["package", "install-existing", "--user", "0", PACKAGE],
-        );
-    } else {
-        run(
-            "cmd",
-            &["package", "uninstall", "-k", "--user", "0", PACKAGE],
-        );
-    }
-    query() == Some((id, restore))
+    run(
+        "cmd",
+        &["package", "install-existing", "--user", "0", PACKAGE],
+    ) && query() == Some((id, true))
 }
 
 pub struct Persistent {
@@ -121,12 +161,14 @@ impl Persistent {
     pub fn load(store: Store) -> Self {
         let files = store.load(Kind::Vendor);
         let app = store.load(Kind::Joyose);
-        let manual = files.is_err() || app.is_err();
+        let mut manual = files.is_err() || app.is_err();
         let (boot, files) = files.ok().flatten().unwrap_or_default();
         let (_, app) = app.ok().flatten().unwrap_or_default();
+        let uncertain = app.iter().any(|e| e.applied == "attempt");
+        manual |= uncertain;
         Self {
             restore_files: !files.is_empty() && boot != store.boot,
-            restore_app: !app.is_empty(),
+            restore_app: !app.is_empty() && !uncertain,
             store,
             files,
             app,
@@ -136,16 +178,19 @@ impl Persistent {
     pub fn ready(&self) -> bool {
         !self.manual && !self.restore_files && !self.restore_app
     }
+    pub fn has_records(&self) -> bool {
+        !self.files.is_empty() || !self.app.is_empty()
+    }
     pub fn retryable(&self) -> bool {
         self.restore_app || (self.restore_files && !self.manual)
     }
     pub fn queue(&mut self, include_vendor: bool) {
-        self.restore_app |= !self.app.is_empty();
+        self.restore_app |= self.app.iter().any(|e| e.applied == "absent");
         self.restore_files |= include_vendor && !self.files.is_empty();
     }
     pub fn restore(&mut self) {
         if self.restore_app {
-            self.app.retain(|e| !change_package(e, true));
+            self.app.retain(|e| !restore_package(e));
             self.restore_app = !self.app.is_empty() || self.store.save(Kind::Joyose, &[]).is_err();
         }
         if self.restore_files {
@@ -206,6 +251,20 @@ impl Persistent {
             warn_once(PACKAGE, "no verifiable installed system package for user 0");
             return false;
         };
+        self.remove_package(e, query, || {
+            run(
+                "cmd",
+                &["package", "uninstall", "-k", "--user", "0", PACKAGE],
+            )
+        })
+    }
+    fn remove_package(
+        &mut self,
+        mut e: Entry,
+        mut state: impl FnMut() -> Option<(String, bool)>,
+        remove: impl FnOnce() -> bool,
+    ) -> bool {
+        e.applied = "attempt".into();
         if self
             .store
             .save(Kind::Joyose, std::slice::from_ref(&e))
@@ -214,8 +273,25 @@ impl Persistent {
             warn_once(PACKAGE, "cannot save package state");
             return false;
         }
+        let present = Some((e.guard.clone(), true));
+        if state() != present {
+            self.manual |= self.store.save(Kind::Joyose, &[]).is_err();
+            return false;
+        }
+        let sent = remove();
+        let after = state();
+        if after == present {
+            self.manual |= self.store.save(Kind::Joyose, &[]).is_err();
+            return false;
+        }
+        if !sent || after != Some((e.guard.clone(), false)) {
+            self.manual = true;
+            warn_once(PACKAGE, "unverified package change; manual review required");
+            return false;
+        }
+        e.applied = "absent".into();
         self.app.push(e);
-        if change_package(&self.app[0], false) {
+        if self.store.save(Kind::Joyose, &self.app).is_ok() {
             return true;
         }
         self.queue(false);
@@ -227,6 +303,29 @@ impl Persistent {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn vendor_replacement_survives_transfer() {
+        let dir = crate::recovery::tests::dir("replacement");
+        fs::create_dir(&dir).unwrap();
+        let normal = dir.join("config");
+        let hidden = dir.join(".lickt-config");
+        fs::write(&normal, "original").unwrap();
+        let swapped = std::cell::Cell::new(false);
+        let moved = transfer(&normal, &hidden, |p| {
+            let owned = fs::read(p).is_ok_and(|v| v == b"original");
+            if p == hidden && hidden.exists() && !swapped.replace(true) {
+                if normal.exists() {
+                    fs::rename(&normal, dir.join("previous")).unwrap();
+                }
+                fs::write(&normal, "rom").unwrap();
+            }
+            owned
+        });
+        assert!(moved || normal.exists());
+        assert_eq!(fs::read(hidden).unwrap(), b"original");
+        assert!(swapped.get());
+        assert_eq!(fs::read(normal).unwrap(), b"rom");
+    }
     #[test]
     fn vendor_conflict() {
         let dir = crate::recovery::tests::dir("conflict");
@@ -242,6 +341,27 @@ mod tests {
         assert!(transfer(&old, &new, |p| fs::read(p).unwrap() == b"original"));
         assert_eq!(fs::read(&new).unwrap(), b"original");
         assert!(!old.exists());
+    }
+    #[test]
+    fn independently_removed_joyose_has_no_restore_owner() {
+        let root = crate::recovery::tests::dir("joyose-race");
+        let mut p = Persistent::load(Store::open(&root, "id", "one", true).unwrap());
+        let e = joyose_entry(("id".into(), true)).unwrap();
+        assert!(!p.remove_package(e, || Some(("id".into(), false)), || panic!()));
+        assert!(p.ready());
+        assert!(p.app.is_empty());
+        assert!(!root.join("joyose").exists());
+    }
+    #[test]
+    fn interrupted_joyose_does_not_install_on_uncertain_ownership() {
+        let root = crate::recovery::tests::dir("joyose-interrupt");
+        let s = Store::open(&root, "id", "one", true).unwrap();
+        let mut e = joyose_entry(("id".into(), true)).unwrap();
+        e.applied = "attempt".into();
+        s.save(Kind::Joyose, &[e]).unwrap();
+        let p = Persistent::load(s);
+        assert!(!p.ready());
+        assert!(!p.retryable());
     }
     #[test]
     fn joyose_absent() {

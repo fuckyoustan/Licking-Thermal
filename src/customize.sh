@@ -134,7 +134,7 @@ if [ -d "$previous" ] && [ "$(cd "$previous" && pwd -P)" != "$(cd "$MODPATH" && 
                 preserve ".recovery/$name"
             done
         fi
-        for name in CurrentState CurrentZoneState CurrentAggHalState HalMountFallback chargebackup.txt; do
+        for name in CurrentState CurrentZoneState CurrentAggHalState HalMountFallback chargebackup.txt thermal.conf zpolicy AppConfigs.txt; do
             preserve "$name"
         done
     ) || abort "! Failed to preserve recovery data. Retry the update in Balance mode."
