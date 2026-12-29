@@ -1073,6 +1073,7 @@ impl Recovery {
         let before = self.profile.len();
         universal::restore_mounts(&self.store, &mut self.profile);
         balance::restore_nodes(&mut self.profile);
+        universal::restore_override(&mut self.profile);
         if !self
             .profile
             .iter()

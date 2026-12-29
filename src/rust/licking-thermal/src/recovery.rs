@@ -32,6 +32,7 @@ pub enum Op {
     Spoof,
     Hal,
     Service,
+    Override,
     Charge,
 }
 
@@ -89,28 +90,23 @@ impl Entry {
             Op::Command => kind == Kind::Profile && crate::mtk::valid(self),
             Op::Service => {
                 kind == Kind::Profile
-                    && (p.contains("therm") || p.starts_with("miui.mqsas"))
+                    && matches!(self.guard.as_str(), "" | "init" | "mqsas")
                     && p.bytes()
                         .all(|b| b.is_ascii_alphanumeric() || b"._-@".contains(&b))
                     && self.value == "running"
                     && self.applied == "stopped"
             }
-            Op::Spoof => {
-                p.starts_with("/sys/devices/virtual/thermal/thermal_zone") && p.ends_with("/temp")
+            Op::Override => {
+                kind == Kind::Profile
+                    && p == "thermalservice"
+                    && self.applied == "0"
+                    && matches!(
+                        self.value.as_str(),
+                        "reset" | "1" | "2" | "3" | "4" | "5" | "6"
+                    )
             }
-            Op::Hal => {
-                [
-                    "/system/lib/",
-                    "/system/lib64/",
-                    "/vendor/lib/",
-                    "/vendor/lib64/",
-                    "/vendor/bin/",
-                ]
-                .iter()
-                .any(|prefix| p.starts_with(prefix))
-                    && p.rsplit('/')
-                        .next()
-                        .is_some_and(|name| name.contains("thermal") || name.contains("throttl"))
+            Op::Spoof | Op::Hal => {
+                kind == Kind::Profile && crate::universal::mount_path(self.op, p)
             }
             Op::Mode => {
                 p.starts_with("/sys/devices/virtual/thermal/")
@@ -392,6 +388,7 @@ impl Store {
                 "Command" => Op::Command,
                 "Mode" => Op::Mode,
                 "Service" => Op::Service,
+                "Override" => Op::Override,
                 "Hal" => Op::Hal,
                 "Spoof" => Op::Spoof,
                 "Charge" => Op::Charge,

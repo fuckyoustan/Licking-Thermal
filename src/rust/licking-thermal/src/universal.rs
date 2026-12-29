@@ -92,9 +92,15 @@ pub fn restore_mounts(store: &Store, entries: &mut Vec<Entry>) -> bool {
 }
 
 fn service_plan(names: &[String], running: impl Fn(&str) -> bool) -> Vec<Entry> {
+    let mut seen = std::collections::HashSet::new();
     names
         .iter()
-        .filter(|n| n.contains("therm") && running(n))
+        .filter(|n| {
+            seen.insert(*n)
+                && n.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-@".contains(&b))
+                && running(n)
+        })
         .map(|n| Entry::new(Op::Service, n, "running", 0, "stopped"))
         .collect()
 }
@@ -103,7 +109,9 @@ pub fn service_state(name: &str) -> String {
         .trim()
         .into()
 }
-fn control(name: &str, start: bool) -> bool {
+const MQ: &str = "miui.mqsas.IMQSNative";
+fn control(e: &Entry, start: bool) -> bool {
+    let name = e.path.as_str();
     let (from, to, cmd) = if start {
         ("stopped", "running", "ctl.start")
     } else {
@@ -113,7 +121,34 @@ fn control(name: &str, start: bool) -> bool {
     if start && before == to {
         return true;
     }
-    if before != from || !run("setprop", &[cmd, name]) {
+    if before != from {
+        return false;
+    }
+    let sent = if e.guard == "mqsas" {
+        run(
+            "service",
+            &[
+                "call",
+                MQ,
+                "21",
+                "i32",
+                "1",
+                "s16",
+                if start { "start" } else { "stop" },
+                "i32",
+                "1",
+                "s16",
+                name,
+                "s16",
+                "/dev/null",
+                "i32",
+                "1",
+            ],
+        )
+    } else {
+        run("setprop", &[cmd, name])
+    };
+    if !sent {
         return false;
     }
     for _ in 0..10 {
@@ -124,12 +159,81 @@ fn control(name: &str, start: bool) -> bool {
     }
     false
 }
-fn restart(entries: &mut Vec<Entry>, mut start: impl FnMut(&str) -> bool) -> bool {
-    entries.retain(|e| e.op != Op::Service || !start(&e.path));
+fn restart(entries: &mut Vec<Entry>, mut start: impl FnMut(&Entry) -> bool) -> bool {
+    entries.retain(|e| e.op != Op::Service || !start(e));
     !entries.iter().any(|e| e.op == Op::Service)
 }
 pub fn restore_services(entries: &mut Vec<Entry>) -> bool {
-    restart(entries, |name| control(name, true))
+    restart(entries, |e| control(e, true))
+}
+
+fn override_state(report: &str) -> Option<String> {
+    let field = |key: &str| {
+        let mut values = report
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix(key).map(str::trim));
+        let first = values.next()?;
+        values.next().is_none().then_some(first)
+    };
+    let status = field("Thermal Status:")?
+        .parse::<u8>()
+        .ok()
+        .filter(|n| *n <= 6)?;
+    match field("IsStatusOverride:")? {
+        "false" => Some("reset".into()),
+        "true" => Some(status.to_string()),
+        _ => None,
+    }
+}
+fn status() -> Option<String> {
+    override_state(&run_out("dumpsys", &["thermalservice"]))
+}
+fn set_override(e: &Entry, restore: bool) -> bool {
+    let (from, to) = if restore {
+        (&e.applied, &e.value)
+    } else {
+        (&e.value, &e.applied)
+    };
+    let prior = status();
+    if prior.as_ref() == Some(to) {
+        return true;
+    }
+    if prior.as_ref() != Some(from) {
+        return false;
+    }
+    let sent = if to == "reset" {
+        run("cmd", &["thermalservice", "reset"])
+    } else {
+        run("cmd", &["thermalservice", "override-status", to])
+    };
+    sent && status().as_ref() == Some(to)
+}
+pub fn restore_override(entries: &mut Vec<Entry>) {
+    entries.retain(|e| e.op != Op::Override || !set_override(e, true));
+}
+pub fn mount_path(op: Op, p: &str) -> bool {
+    match op {
+        Op::Spoof => p.starts_with("/sys/devices/virtual/thermal/") && p.ends_with("/temp"),
+        Op::Hal => {
+            ["/system/lib/", "/system/lib64/", "/vendor/"]
+                .iter()
+                .any(|root| p.starts_with(root))
+                && p.rsplit('/').next().is_some_and(is_thermal_lib)
+        }
+        _ => false,
+    }
+}
+fn mount_source(store: &Store, op: Op) -> io::Result<(String, String)> {
+    let namespace = identity(Path::new("/proc/self/ns/mnt"))?;
+    let file = store.dir.join(source(op));
+    let data = if op == Op::Spoof { "30000\n" } else { "\n" };
+    if !file.try_exists()? {
+        store.publish(source(op), data.as_bytes())?;
+    }
+    if !fs::symlink_metadata(&file)?.is_file() || fs::read_to_string(&file)? != data {
+        return Err(invalid());
+    }
+    Ok((namespace, identity(&file)?))
 }
 
 pub fn extend_plan(
@@ -146,49 +250,77 @@ pub fn extend_plan(
             store
                 .baseline
                 .iter()
-                .filter(|e| {
-                    e.path
-                        .starts_with("/sys/devices/virtual/thermal/thermal_zone")
-                        && e.path.ends_with("/temp")
-                })
+                .filter(|e| mount_path(op, &e.path))
                 .map(|e| PathBuf::from(&e.path))
                 .collect()
         } else {
             thermal_libs()
         };
         if paths.is_empty() {
-            return Err(invalid());
+            continue;
         }
-        let namespace = identity(Path::new("/proc/self/ns/mnt"))?;
-        let file = store.dir.join(source(op));
-        let data = if op == Op::Spoof { "30000\n" } else { "\n" };
-        if !file.try_exists()? {
-            store.publish(source(op), data.as_bytes())?;
-        }
-        if !fs::symlink_metadata(&file)?.is_file() || fs::read_to_string(&file)? != data {
-            return Err(invalid());
-        }
-        let src = identity(&file)?;
+        let Ok((namespace, src)) = mount_source(store, op) else {
+            warn_once(source(op), "mount source unavailable");
+            continue;
+        };
         for p in paths {
-            let mut e = Entry::new(op, p.to_str().ok_or_else(invalid)?, &identity(&p)?, 0, &src);
+            let (Some(path), Ok(id)) = (p.to_str(), identity(&p)) else {
+                continue;
+            };
+            if path.contains([' ', '\\'])
+                || path.chars().any(char::is_control)
+                || !fs::symlink_metadata(&p).is_ok_and(|m| m.is_file())
+            {
+                continue;
+            }
+            let mut e = Entry::new(op, path, &id, 0, &src);
             e.guard = namespace.clone();
             if mount_state(store, &e) != Mount::Absent {
-                return Err(invalid());
+                warn_once(path, "existing or unknown mount");
+                continue;
             }
             entries.push(e);
         }
     }
-    if hal {
-        entries.extend(service_plan(thermal_services(), |name| {
-            service_state(name) == "running"
+    static MIUI: OnceLock<Vec<String>> = OnceLock::new();
+    let init = if hal {
+        thermal_services().as_slice()
+    } else {
+        &[]
+    };
+    let mut names = init.to_vec();
+    if run_out("service", &["check", MQ])
+        .trim()
+        .ends_with(": found")
+    {
+        names.extend_from_slice(MIUI.get_or_init(|| {
+            init_service_names(|line| {
+                let rest = line.trim_start_matches("service").trim_start();
+                rest.starts_with("miui") || rest.contains("thermal")
+            })
         }));
+    }
+    for mut e in service_plan(&names, |name| service_state(name) == "running") {
+        e.guard = if init.contains(&e.path) {
+            "init"
+        } else {
+            "mqsas"
+        }
+        .into();
+        entries.push(e);
+    }
+    match status() {
+        Some(v) if v != "0" => entries.push(Entry::new(Op::Override, "thermalservice", &v, 0, "0")),
+        None => warn_once("thermalservice", "override state unavailable"),
+        _ => (),
     }
     Ok(())
 }
 pub fn undo(store: &Store, e: &Entry) -> bool {
     match e.op {
         Op::Spoof | Op::Hal => restore_mounts(store, &mut vec![e.clone()]),
-        Op::Service => control(&e.path, true),
+        Op::Service => control(e, true),
+        Op::Override => set_override(e, true),
         _ => crate::balance::restore_node(e),
     }
 }
@@ -206,7 +338,8 @@ pub fn apply(store: &Store, e: &Entry) -> bool {
                 )
                 && mount_state(store, e) == Mount::Owned
         }
-        Op::Service => control(&e.path, false),
+        Op::Service => control(e, false),
+        Op::Override => set_override(e, false),
         Op::Node | Op::Mode | Op::Command => crate::balance::apply_node(e),
         Op::Charge | Op::Report => false,
     }
@@ -215,6 +348,45 @@ pub fn apply(store: &Store, e: &Entry) -> bool {
 #[cfg(test)]
 mod recovery_tests {
     use super::*;
+    #[test]
+    fn legacy_mounts() {
+        assert!(is_thermal_lib("thermal-engine"));
+        assert!(mount_path(Op::Hal, "/vendor/etc/Thermal.conf"));
+        assert!(!mount_path(Op::Hal, "/vendor/etc/thermal.rc"));
+        assert!(mount_path(
+            Op::Spoof,
+            "/sys/devices/virtual/thermal/custom/temp"
+        ));
+        assert!(!mount_path(
+            Op::Spoof,
+            "/sys/devices/virtual/thermal/custom/temp2"
+        ));
+        assert!(!matches!(
+            classify(&entry("test"), 1, "other"),
+            Mount::Absent
+        ));
+    }
+    #[test]
+    fn override_status() {
+        assert_eq!(override_state("Thermal Status: 0"), None);
+        assert_eq!(
+            override_state("IsStatusOverride: false\nThermal Status: 2"),
+            Some("reset".into())
+        );
+        assert_eq!(
+            override_state("IsStatusOverride: true\nThermal Status: 2"),
+            Some("2".into())
+        );
+        assert_eq!(
+            override_state("IsStatusOverride: true\nThermal Status: 7"),
+            None
+        );
+    }
+    #[test]
+    fn miui_services() {
+        let stops = service_plan(&["miui.agent".into(), "miui.agent".into()], |_| true);
+        assert_eq!(stops.len(), 1);
+    }
     fn entry(path: &str) -> Entry {
         Entry::new(Op::Spoof, path, "orig", 0, "source")
     }
@@ -281,7 +453,7 @@ mod recovery_tests {
         });
         let mut restarted = Vec::new();
         assert!(!restart(&mut entries, |name| {
-            restarted.push(name.to_string());
+            restarted.push(name.path.clone());
             false
         }));
         assert_eq!(restarted, ["thermal.a"]);
@@ -372,13 +544,7 @@ fn thermal_libs() -> Vec<PathBuf> {
                     .unwrap_or_default()
             };
             let mut files = Vec::new();
-            for root in [
-                "/system/lib",
-                "/system/lib64",
-                "/vendor/lib",
-                "/vendor/lib64",
-                "/vendor/bin",
-            ] {
+            for root in ["/system/lib", "/system/lib64", "/vendor"] {
                 collect_files(root, &predicate, &mut files);
             }
             dedupe(files)
