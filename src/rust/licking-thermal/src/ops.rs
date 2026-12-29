@@ -44,6 +44,8 @@ pub fn known_node(p: &str) -> bool {
         || MTK.contains(&p)
         || QCOM.contains(&p)
         || p == SAMSUNG
+        || (p.starts_with("/sys/devices/")
+            && (name == "bcl_enabled" || (name == "thermal_limit" && p.contains("/power_supply/"))))
         || (p.starts_with("/sys/") && p.contains("msm_thermal") && name == "enabled")
         || (p.starts_with(THERMAL) && matches!(name, "policy" | "mode" | "thm_enable"))
         || (p.starts_with(CPU)
@@ -181,6 +183,11 @@ pub fn discover(caps: &Caps) -> Vec<Entry> {
             entries.push(Entry::new(Op::Mode, p, "", mode, ""));
         }
     }
+    entries.extend(
+        crate::charge::profile_nodes(caps.qcom())
+            .into_iter()
+            .filter(|e| seen.insert(e.path.clone())),
+    );
     entries
 }
 

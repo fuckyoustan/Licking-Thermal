@@ -1,8 +1,9 @@
 use crate::balance;
 use crate::recovery::{Entry, Kind, Op, Store};
+use crate::util::{collect_files, dedupe, warn_once};
 use crate::util::{node_mode, read_trim, sorted_entries};
-use std::io::Write;
 use std::{collections::HashSet, fs, io, path::Path};
+use std::{path::PathBuf, sync::OnceLock};
 
 fn target(name: &str) -> Option<&'static str> {
     Some(match name {
@@ -10,18 +11,82 @@ fn target(name: &str) -> Option<&'static str> {
         "input_voltage_limit" | "voltage_max" => "12500000",
         "siop_level" => "100",
         "charge_control_limit" => "0",
-        "fast_charge" | "boost_mode" | "turbo_mode" | "force_fast_charge" | "fastcharge" => "1",
+        "temp_warm" | "temp_hot" => "570",
+        _ if fast(name) => "1",
         _ => return None,
     })
 }
 pub fn valid(e: &Entry) -> bool {
-    e.path.starts_with("/sys/devices/")
-        && e.path.contains("/power_supply/")
+    ["/sys/devices/", "/sys/kernel/", "/sys/class/"]
+        .iter()
+        .any(|p| e.path.starts_with(p))
         && e.value.parse::<u64>().is_ok()
         && target(e.path.rsplit('/').next().unwrap_or_default()) == Some(e.applied.as_str())
 }
+fn fast(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    [
+        "fast_charge",
+        "boost_mode",
+        "turbo_mode",
+        "force_fast_charge",
+        "fastcharge",
+    ]
+    .iter()
+    .any(|p| lower.contains(p))
+}
+fn profile_paths(qcom: bool) -> Vec<&'static str> {
+    let mut names = vec!["thermal_limit"];
+    if qcom {
+        names.push("device/bcl_enabled");
+    }
+    names
+}
+pub fn profile_nodes(qcom: bool) -> Vec<Entry> {
+    let mut out = vec![];
+    let mut seen = HashSet::new();
+    for dir in sorted_entries("/sys/class/power_supply") {
+        for name in profile_paths(qcom) {
+            let Ok(file) = fs::canonicalize(dir.join(name)) else {
+                continue;
+            };
+            let Some(p) = file.to_str() else { continue };
+            let original = read_trim(p);
+            if !crate::ops::known_node(p)
+                || !matches!(original.as_str(), "0" | "1" | "Y" | "N")
+                || !seen.insert(p.to_owned())
+            {
+                continue;
+            }
+            if let Some(mode) = node_mode(p) {
+                out.push(Entry::new(Op::Node, p, &original, mode, ""));
+            }
+        }
+    }
+    out
+}
+fn supply(path: &Path) -> Option<PathBuf> {
+    let parent = path.parent()?;
+    if let Some(dir) = parent
+        .ancestors()
+        .find(|d| d.parent().is_some_and(|p| p.ends_with("power_supply")))
+    {
+        return Some(dir.into());
+    }
+    let dir = fs::canonicalize(parent.join("power_supply")).ok()?;
+    if dir.parent()?.ends_with("power_supply") {
+        return Some(dir);
+    }
+    let mut sources = fs::read_dir(dir)
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.join("online").is_file());
+    let source = sources.next()?;
+    sources.next().is_none().then_some(source)
+}
 pub fn session(path: &str) -> Option<String> {
-    let dir = Path::new(path).parent()?;
+    let dir = supply(Path::new(path))?;
     if read_trim(dir.join("online")) != "1" {
         return None;
     }
@@ -29,14 +94,35 @@ pub fn session(path: &str) -> Option<String> {
         let id = read_trim(dir.join(key));
         if id.parse::<u64>().is_ok_and(|n| n > 0) {
             let node = crate::universal::identity(Path::new(path)).ok()?;
-            return Some(format!("{key}:{id}|{node}"));
+            let source = crate::universal::identity(&dir).ok()?;
+            return Some(format!("{source}:{key}:{id}|{node}"));
         }
     }
     None
 }
+fn cached(cache: &OnceLock<Vec<PathBuf>>, scan: impl FnOnce() -> Vec<PathBuf>) -> &[PathBuf] {
+    cache.get_or_init(scan)
+}
+fn scan() -> Vec<PathBuf> {
+    let mut paths = vec![];
+    for root in ["/sys/kernel", "/sys/class"] {
+        collect_files(
+            root,
+            &|p| p.file_name().and_then(|n| n.to_str()).is_some_and(fast),
+            &mut paths,
+        );
+    }
+    collect_files(
+        "/sys/devices",
+        &|p| p.ends_with("charge_control_limit"),
+        &mut paths,
+    );
+    paths
+}
 fn discover() -> Vec<Entry> {
+    static CACHE: OnceLock<Vec<PathBuf>> = OnceLock::new();
     let mut entries = vec![];
-    let mut seen = HashSet::new();
+    let mut paths = cached(&CACHE, scan).to_vec();
     for supply in sorted_entries("/sys/class/power_supply") {
         let Ok(dir) = fs::canonicalize(supply) else {
             continue;
@@ -44,27 +130,39 @@ fn discover() -> Vec<Entry> {
         let Some(dir) = dir.to_str() else {
             continue;
         };
-        if !seen.insert(dir.to_owned()) {
+        paths.extend(sorted_entries(dir).into_iter().filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .and_then(target)
+                .is_some()
+        }));
+    }
+    for file in dedupe(paths) {
+        let Ok(file) = fs::canonicalize(file) else {
             continue;
-        }
-        for file in sorted_entries(dir) {
-            let Some(value) = file.file_name().and_then(|n| n.to_str()).and_then(target) else {
-                continue;
-            };
-            let Some(path) = file.to_str() else { continue };
-            let Some(guard) = session(path) else { continue };
-            let Some(mode) = node_mode(path) else {
-                continue;
-            };
-            let original = read_trim(path);
-            let mut e = Entry::new(Op::Charge, path, &original, mode, value);
-            e.guard = guard;
-            if original != value && valid(&e) {
-                entries.push(e);
-            }
+        };
+        let Some(value) = file.file_name().and_then(|n| n.to_str()).and_then(target) else {
+            continue;
+        };
+        let Some(path) = file.to_str() else { continue };
+        let Some(guard) = session(path) else {
+            warn_once(path, "unverified charger session");
+            continue;
+        };
+        let Some(mode) = node_mode(path) else {
+            continue;
+        };
+        let original = read_trim(path);
+        let mut e = Entry::new(Op::Charge, path, &original, mode, value);
+        e.guard = guard;
+        if original != value && valid(&e) {
+            entries.push(e);
         }
     }
     entries
+}
+pub fn guarded(e: &Entry, now: Option<String>, write: impl FnOnce(&Entry) -> bool) -> bool {
+    now.as_ref() == Some(&e.guard) && write(e)
 }
 
 fn restore_each(
@@ -95,23 +193,14 @@ impl Charge {
             return false;
         }
         let entries = discover();
-        let Ok(mut journal) = store.batch(Kind::Charge, &entries) else {
-            return false;
-        };
-        for e in entries {
-            if session(&e.path).as_ref() != Some(&e.guard)
-                || read_trim(&e.path) != e.value
-                || journal.write_all(b"+").is_err()
-            {
-                return false;
-            }
-            let ok = balance::apply_node(&e);
-            self.pending.push(e);
-            if !ok {
-                return false;
-            }
-        }
-        true
+        balance::run_batch(
+            store,
+            Kind::Charge,
+            &mut self.pending,
+            entries,
+            |e| guarded(e, session(&e.path), balance::apply_node),
+            balance::restore_node,
+        )
     }
     pub fn connected(&self) -> bool {
         let mut dirs = HashSet::new();
@@ -177,6 +266,50 @@ pub fn legacy_ready(store: &Store, path: &Path, unresolved: bool) -> io::Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn legacy_supply() {
+        for (names, value) in [
+            ("temp_warm temp_hot", "570"),
+            (
+                "constant_charge_current_max input_current_limit current_max",
+                "5750000",
+            ),
+            ("input_voltage_limit voltage_max", "12500000"),
+            ("siop_level", "100"),
+            ("charge_control_limit", "0"),
+            (
+                "usb_fast_charge boost_mode turbo_mode force_fast_charge FASTCHARGE",
+                "1",
+            ),
+        ] {
+            for name in names.split_whitespace() {
+                assert_eq!(target(name), Some(value));
+            }
+        }
+        assert_eq!(profile_paths(false), ["thermal_limit"]);
+        assert_eq!(profile_paths(true), ["thermal_limit", "device/bcl_enabled"]);
+    }
+    #[test]
+    fn cached_scan() {
+        let mut count = 0;
+        let cache = std::sync::OnceLock::new();
+        for _ in 0..10 {
+            cached(&cache, || {
+                count += 1;
+                vec![]
+            });
+        }
+        assert_eq!(count, 1);
+    }
+    #[test]
+    fn replug_before_write() {
+        let mut writes = 0;
+        assert!(!guarded(&item("old"), Some("plug2".into()), |_| {
+            writes += 1;
+            true
+        }));
+        assert_eq!(writes, 0);
+    }
     fn item(name: &str) -> Entry {
         let mut e = Entry::new(Op::Charge, name, "3", 0o440, "5");
         e.guard = "plug1".into();

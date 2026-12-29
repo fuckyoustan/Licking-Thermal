@@ -41,7 +41,10 @@ pub fn run_batch(
             }
             continue;
         }
-        if entry.op == Op::Service && crate::universal::service_state(&entry.path) != "running" {
+        if (entry.op == Op::Service && crate::universal::service_state(&entry.path) != "running")
+            || (entry.op == Op::Charge
+                && (!System.matches(&entry) || read_trim(&entry.path) != entry.value))
+        {
             if journal.write_all(b"s").is_err() {
                 return false;
             }
