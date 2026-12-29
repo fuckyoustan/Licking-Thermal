@@ -185,6 +185,13 @@ pub fn extend_plan(
     }
     Ok(())
 }
+pub fn undo(store:&Store,e:&Entry)->bool {
+    match e.op {
+        Op::Spoof|Op::Hal=>restore_mounts(store,&mut vec![e.clone()]),
+        Op::Service=>control(&e.path,true),
+        _=>crate::balance::restore_node(e),
+    }
+}
 pub fn apply(store: &Store, e: &Entry) -> bool {
     match e.op {
         Op::Spoof | Op::Hal => {

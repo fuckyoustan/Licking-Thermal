@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Baseline,
+    Supplement,
     Profile,
     Charge,
 }
@@ -15,6 +16,7 @@ impl Kind {
     fn name(self) -> &'static str {
         match self {
             Self::Baseline => "baseline",
+            Self::Supplement => "supplement",
             Self::Profile => "profile",
             Self::Charge => "charge",
         }
@@ -127,6 +129,7 @@ pub struct Store {
     _lock: File,
     pub baseline: Vec<Entry>,
     pub baseline_blocked: bool,
+    supplemented: bool,
 }
 
 impl Store {
@@ -176,17 +179,40 @@ impl Store {
             _lock: lock,
             baseline: Vec::new(),
             baseline_blocked: false,
+            supplemented:false,
         };
         match store.load(Kind::Baseline) {
             Ok(Some((_, entries))) => store.baseline = entries,
             Ok(None)
                 if create
-                    && ["profile", "charge", "initialized"]
+                    && ["profile", "charge", "initialized", "supplement", "extended"]
                         .iter()
                         .all(|name| matches!(dir.join(name).try_exists(), Ok(false))) => {}
             _ => store.baseline_blocked = true,
         }
+        match store.load(Kind::Supplement) {
+            Ok(Some((_, entries))) if !store.baseline.is_empty() => {
+                let paths: HashSet<_>=store.baseline.iter().map(|e|&e.path).collect();
+                if entries.iter().any(|e|paths.contains(&e.path)){store.baseline_blocked=true;}
+                store.baseline.extend(entries);
+                store.supplemented=true;
+            }
+            Ok(None) if !dir.join("extended").try_exists()? => (),
+            _ => store.baseline_blocked=true,
+        }
         Ok(store)
+    }
+    pub fn supplement(&mut self,discover:impl FnOnce()->Vec<Entry>)->io::Result<()> {
+        if self.baseline_blocked || self.baseline.is_empty(){return Err(invalid());}
+        if !self.supplemented {
+            let paths:HashSet<_>=self.baseline.iter().map(|e|&e.path).collect();
+            let extra:Vec<_>=discover().into_iter().filter(|e|!paths.contains(&e.path)).collect();
+            self.save(Kind::Supplement,&extra)?;
+            self.baseline.extend(extra);
+            self.supplemented=true;
+        }
+        if !self.dir.join("extended").try_exists()? {self.publish("extended",b"1\n")?;}
+        Ok(())
     }
     pub fn initialize(&mut self, discover: impl FnOnce() -> Vec<Entry>) -> io::Result<()> {
         if self.baseline_blocked {
@@ -227,7 +253,7 @@ impl Store {
         self.save_record(kind, entries, false)
     }
     pub fn batch(&self, kind: Kind, entries: &[Entry]) -> io::Result<File> {
-        if kind == Kind::Baseline || entries.is_empty() {
+        if matches!(kind,Kind::Baseline|Kind::Supplement) || entries.is_empty() {
             return Err(invalid());
         }
         self.save_record(kind, entries, true)?;
@@ -240,7 +266,8 @@ impl Store {
         if kind == Kind::Baseline && (file.try_exists()? || entries.is_empty()) {
             return Err(invalid());
         }
-        if entries.is_empty() {
+        if kind==Kind::Supplement && file.try_exists()? {return Err(invalid());}
+        if entries.is_empty() && kind!=Kind::Supplement {
             if file.try_exists()? {
                 fs::remove_file(file)?;
             }
@@ -268,7 +295,7 @@ impl Store {
         )
     }
     pub fn session(&self, kind: Kind) -> io::Result<Vec<Entry>> {
-        if kind == Kind::Baseline {
+        if matches!(kind,Kind::Baseline|Kind::Supplement) {
             return Err(invalid());
         }
         let Some((boot, entries)) = self.read_record(kind, true)? else {
@@ -303,13 +330,12 @@ impl Store {
         }
         let raw = fs::read_to_string(file)?;
         let (sum, data) = raw.split_once('\n').ok_or_else(invalid)?;
-        let data = data.trim_end_matches('+');
-        let attempts = raw.len() - sum.len() - 1 - data.len();
+        let (data,progress)=data.split_once("\n@attempts\n").map_or((data,""),|(head,tail)|(&data[..head.len()+11],tail));
         if sum != format!("{:016x}", checksum(data)) {
             return Err(invalid());
         }
         let batch = data.ends_with("\n@attempts\n");
-        if (batch && kind == Kind::Baseline) || (!batch && attempts != 0) {
+        if batch && matches!(kind,Kind::Baseline|Kind::Supplement) {
             return Err(invalid());
         }
         let data = if batch {
@@ -353,11 +379,17 @@ impl Store {
             }
             entries.push(e);
         }
-        if entries.is_empty() || attempts > entries.len() {
+        if entries.is_empty() && kind!=Kind::Supplement {
             return Err(invalid());
         }
-        if batch && attempted_only {
-            entries.truncate(attempts);
+        if batch {
+            let mut attempted=Vec::new();
+            for b in progress.bytes(){match b {
+                b'+'|b's' if attempted.len()<entries.len()=>attempted.push(b==b'+'),
+                b'-' if attempted.last()==Some(&true)=>*attempted.last_mut().unwrap()=false,
+                _=>return Err(invalid()),
+            }}
+            if attempted_only {entries=entries.into_iter().zip(attempted).filter_map(|(e,yes)|yes.then_some(e)).collect();}
         }
         Ok(Some((boot.into(), entries)))
     }
@@ -379,6 +411,25 @@ pub mod tests {
     }
     pub fn sample() -> Entry {
         Entry::new(Op::Node, "/proc/sys/kernel/sched_boost", "37", 0o440, "0")
+    }
+    #[test]
+    fn supplement_once() {
+        let root=dir("supplement");
+        let mut s=Store::open(&root,"id","a",true).unwrap();
+        s.initialize(||vec![sample()]).unwrap();
+        let orig=fs::read(root.join("baseline")).unwrap();
+        let mut scans=0;
+        for _ in 0..2 { s.supplement(||{scans+=1;vec![sample()]}).unwrap(); }
+        assert_eq!(scans,1);
+        assert_eq!(orig,fs::read(root.join("baseline")).unwrap());
+        drop(s);
+        let mut s=Store::open(&root,"id","b",true).unwrap();
+        s.supplement(||panic!()).unwrap();
+        drop(s);
+        fs::write(root.join("supplement"),"bad").unwrap();
+        assert!(Store::open(&root,"id","b",true).is_err());
+        fs::remove_file(root.join("supplement")).unwrap();
+        assert!(Store::open(&root,"id","b",true).is_err());
     }
     #[test]
     fn crash_before_first_change_does_not_replay_plan() {

@@ -130,7 +130,7 @@ if [ -d "$previous" ] && [ "$(cd "$previous" && pwd -P)" != "$(cd "$MODPATH" && 
         }
         if [ -e "$previous/.recovery" ] || [ -L "$previous/.recovery" ]; then
             [ -d "$previous/.recovery" ] && [ ! -L "$previous/.recovery" ] && mkdir "$MODPATH/.recovery" || exit 1
-            for name in baseline initialized profile charge profile.expired charge.expired legacy.review legacy.boot legacy.archive; do
+            for name in baseline supplement extended initialized profile charge profile.expired charge.expired legacy.review legacy.boot legacy.archive; do
                 preserve ".recovery/$name"
             done
         fi

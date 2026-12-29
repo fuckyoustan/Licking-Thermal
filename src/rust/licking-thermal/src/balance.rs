@@ -10,32 +10,42 @@ trait Nodes {
     fn chmod(&mut self, path: &str, mode: u32) -> bool;
     fn write(&mut self, path: &str, value: &str) -> bool;
 }
-pub fn begin(
+#[cfg(test)]
+fn begin(store:&Store,pending:&mut Vec<Entry>,entries:Vec<Entry>,apply:impl FnMut(&Entry)->bool)->bool {
+    run_batch(store,Kind::Profile,pending,entries,apply,|_|false)
+}
+pub fn run_batch(
     store: &Store,
+    kind:Kind,
     pending: &mut Vec<Entry>,
     entries: Vec<Entry>,
     mut apply: impl FnMut(&Entry) -> bool,
+    mut undo: impl FnMut(&Entry)->bool,
 ) -> bool {
     if !pending.is_empty() || entries.is_empty() {
         return false;
     }
-    let Ok(mut journal) = store.batch(Kind::Profile, &entries) else {
+    let Ok(mut journal) = store.batch(kind, &entries) else {
         return false;
     };
     for entry in entries {
         if entry.op == Op::Service && crate::universal::service_state(&entry.path) != "running" {
-            return false;
+            if journal.write_all(b"s").is_err(){return false;}
+            continue;
         }
         if journal.write_all(b"+").is_err() {
             return false;
         }
         let ok = apply(&entry);
-        pending.push(entry);
-        if !ok {
-            return false;
+        if !ok && undo(&entry) {
+            if journal.write_all(b"-").is_err(){pending.push(entry);return false;}
+            log("WARNING",&format!("Skipped restored target {}",entry.path));
+            continue;
         }
+        pending.push(entry);
+        if !ok {return false;}
     }
-    true
+    !pending.is_empty()
 }
 struct System;
 impl Nodes for System {
@@ -136,6 +146,22 @@ pub fn restore_nodes(entries: &mut Vec<Entry>) -> bool {
 mod node_tests {
     use super::*;
     use crate::recovery::tests::sample;
+    #[test]
+    fn skip_recovered_and_rollback_failed_blocks(){
+        for recovered in [true,false] {
+            let root=crate::recovery::tests::dir("batch");
+            let mut s=Store::open(&root,"id","a",true).unwrap();
+            s.initialize(||vec![sample()]).unwrap();
+            let good=Entry::new(Op::Node,"/proc/ppm/enabled","1",0o644,"0");
+            let mut pending=vec![];
+            let mut tried=0;
+            let ok=run_batch(&s,Kind::Profile,&mut pending,vec![sample(),good.clone()],|e|{tried+=1;e==&good},|_|recovered);
+            assert_eq!(ok,recovered);
+            assert_eq!(tried,if recovered {2}else{1});
+            assert_eq!(pending,if recovered{vec![good]}else{vec![sample()]});
+            assert_eq!(s.session(Kind::Profile).unwrap(),pending);
+        }
+    }
     #[test]
     fn already_stopped_service_is_not_claimed() {
         let dir = crate::recovery::tests::dir("stopped");
