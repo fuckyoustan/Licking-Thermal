@@ -131,6 +131,14 @@ fn display_cmd(cmd: &str, args: &[&str]) -> String {
     out
 }
 
+pub fn node_mode(path: &str) -> Option<u32> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    meta.is_file().then(|| meta.permissions().mode() & 0o777)
+}
+pub fn change_mode(path: &str, mode: u32) -> bool {
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).is_ok()
+}
+
 pub fn set_mode<P: AsRef<Path>>(p: P, mode: u32) {
     let path = p.as_ref();
     match fs::set_permissions(path, fs::Permissions::from_mode(mode)) {
@@ -317,7 +325,10 @@ pub fn run(cmd: &str, args: &[&str]) -> bool {
                 .code()
                 .map(|c| c.to_string())
                 .unwrap_or_else(|| "signal".to_string());
-            log("ERROR", &format!("exec failed (exit {}): {}", code, display));
+            log(
+                "ERROR",
+                &format!("exec failed (exit {}): {}", code, display),
+            );
             false
         }
         Err(e) => {

@@ -1,8 +1,206 @@
+#[cfg(test)]
+mod node_tests {
+    use super::*;
+    #[test]
+    fn reversible_targets_only() {
+        assert!(!known_node("/proc/ppm/policy_status"));
+        assert!(!known_node("/sys/devices/other/enable"));
+        assert!(!scalar("current: 42"));
+        assert!(scalar("37"));
+        let path = "/proc/cpufreq/cpufreq_imax_enable";
+        assert_eq!(target(path, "0", true, ""), Some("2"));
+        assert_eq!(target(path, "0", false, ""), Some("1"));
+        assert_eq!(
+            target("/sys/module/thermal/parameters/enabled", "Y", true, ""),
+            Some("N")
+        );
+    }
+}
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::chip::Caps;
+use crate::recovery::{Entry, Op};
 use crate::util::*;
+
+const BASE: &[&str] = &[
+    "/proc/sys/kernel/sched_boost",
+    "/sys/module/thermal/parameters/enabled",
+    "/sys/module/workqueue/parameters/power_efficient",
+    "/sys/module/workqueue/parameters/disable_numa",
+];
+const MTK: &[&str] = &[
+    "/proc/eem/eem_status",
+    "/proc/mtk_batoc_throttling/battery_oc_protect_stop",
+    "/proc/ppm/enabled",
+    "/proc/cpufreq/cpufreq_imax_thermal_protect",
+    "/proc/cpufreq/cpufreq_sched_disable",
+    "/proc/cpufreq/cpufreq_imax_enable",
+    "/proc/cpufreq/cpufreq_power_mode",
+];
+const QCOM: &[&str] = &[
+    "/sys/module/qpnp_bsi/parameters/bcl_enabled",
+    "/sys/module/msm_thermal/parameters/enabled",
+];
+const SAMSUNG: &str = "/sys/kernel/eara_thermal/enable";
+const KGSL: &[&str] = &[
+    "throttling",
+    "bus_split",
+    "adreno_idler_active",
+    "thermal_pwrlevel",
+    "force_no_nap",
+    "force_rail_on",
+    "force_bus_on",
+    "force_clk_on",
+];
+const THERMAL: &str = "/sys/devices/virtual/thermal/";
+const CPU: &str = "/sys/devices/system/cpu/";
+pub fn known_node(p: &str) -> bool {
+    let name = p.rsplit('/').next().unwrap_or_default();
+    BASE.contains(&p)
+        || MTK.contains(&p)
+        || QCOM.contains(&p)
+        || p == SAMSUNG
+        || (p.starts_with(THERMAL) && matches!(name, "policy" | "mode" | "thm_enable"))
+        || (p.starts_with(CPU)
+            && name == "online"
+            && p.strip_prefix(CPU).is_some_and(|s| s.starts_with("cpu")))
+        || (p.starts_with("/sys/devices/") && p.contains("/kgsl-3d0/") && KGSL.contains(&name))
+}
+fn scalar(s: &str) -> bool {
+    matches!(s, "Y" | "N" | "enabled" | "disabled") || s.parse::<i64>().is_ok()
+}
+fn policy_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
+}
+fn target<'a>(p: &str, current: &str, aggressive: bool, policy: &'a str) -> Option<&'a str> {
+    if !known_node(p) {
+        return None;
+    }
+    let name = p.rsplit('/').next()?;
+    if name == "policy" {
+        return (policy_name(policy) && policy_name(current)).then_some(policy);
+    }
+    if !scalar(current) {
+        return None;
+    }
+    Some(match name {
+        "cpufreq_imax_enable" => {
+            if aggressive {
+                "2"
+            } else {
+                "1"
+            }
+        }
+        "cpufreq_power_mode" => {
+            if aggressive {
+                "3"
+            } else {
+                "0"
+            }
+        }
+        "mode" => "disabled",
+        "online"
+        | "force_no_nap"
+        | "force_rail_on"
+        | "force_bus_on"
+        | "force_clk_on"
+        | "cpufreq_sched_disable"
+        | "battery_oc_protect_stop" => "1",
+        _ if matches!(current, "Y" | "N") => "N",
+        _ => "0",
+    })
+}
+
+pub fn discover(caps: &Caps) -> Vec<Entry> {
+    let mut files: Vec<PathBuf> = BASE.iter().map(PathBuf::from).collect();
+    if caps.mtk() {
+        files.extend(MTK.iter().map(PathBuf::from));
+    }
+    if caps.samsung() {
+        files.push(SAMSUNG.into());
+    }
+    if caps.qcom() {
+        files.extend(QCOM.iter().map(PathBuf::from));
+        let dir = Path::new("/sys/class/kgsl/kgsl-3d0");
+        files.extend(KGSL.iter().map(|n| dir.join(n)));
+    }
+    if caps.mali {
+        let mut dirs = Vec::new();
+        collect_dirs(
+            "/sys/devices",
+            &|p| p.to_string_lossy().ends_with(".mali"),
+            &mut dirs,
+        );
+        for dir in dirs {
+            if let Some(d) = dir.to_str() {
+                files.extend(sorted_entries(d).into_iter().filter(|p| {
+                    p.file_name().and_then(|s| s.to_str()).is_some_and(|n| {
+                        matches!(n, "tmu" | "tripping") || n.starts_with("throttling")
+                    })
+                }));
+            }
+        }
+    }
+    files.extend(sorted_entries(CPU).into_iter().map(|p| p.join("online")));
+    collect_files(THERMAL, &|_| true, &mut files);
+    let mut seen = std::collections::HashSet::new();
+    let mut entries = Vec::new();
+    for file in files {
+        let Ok(path) = fs::canonicalize(file) else {
+            continue;
+        };
+        let Some(p) = path.to_str() else { continue };
+        if !seen.insert(p.to_string()) || p.contains(' ') {
+            continue;
+        }
+        let Some(mode) = node_mode(p) else { continue };
+        if known_node(p) {
+            let original = read_trim(p);
+            if target(p, &original, false, "step_wise").is_some() {
+                entries.push(Entry::new(Op::Node, p, &original, mode, ""));
+                continue;
+            }
+        }
+        if p.starts_with(THERMAL) || p.contains(".mali/") {
+            entries.push(Entry::new(Op::Mode, p, "", mode, ""));
+        }
+    }
+    entries
+}
+
+pub fn plan_nodes(baseline: &[Entry], aggressive: bool, kill: bool, policy: &str) -> Vec<Entry> {
+    let mut entries = Vec::new();
+    for base in baseline {
+        let p = &base.path;
+        let zone = p.starts_with(THERMAL);
+        let mut e = base.clone();
+        if base.op == Op::Node && (!zone || !kill || p.ends_with("/policy")) {
+            if p.starts_with(CPU) {
+                e.value = read_trim(p);
+                if e.value!="0" {continue;}
+                let Some(mode)=node_mode(p) else {continue};
+                e.mode=mode;
+            }
+            if let Some(v) = target(p, &e.value, aggressive, policy) {
+                e.applied = v.into();
+                if kill && zone {
+                    e.guard = "kill".into();
+                }
+                entries.push(e);
+                continue;
+            }
+        }
+        if (zone && kill) || (base.op == Op::Mode && !zone) {
+            e.op = Op::Mode;
+            entries.push(e);
+        }
+    }
+    entries
+}
 
 /// Logs an operation's start (INFO) and end (SUCCESS) with a summary message.
 /// Preserves all existing log calls inside the function body.
@@ -75,7 +273,11 @@ pub fn siskaeee(mode: Mode, caps: &Caps, disable_thermal: bool) {
         "siskaeee",
         &format!(
             "{} thermal (mode={}, soc={:?})",
-            if disable_thermal { "disable" } else { "restore" },
+            if disable_thermal {
+                "disable"
+            } else {
+                "restore"
+            },
             mode.label(),
             caps.soc
         ),
@@ -96,7 +298,11 @@ pub fn siskaeee(mode: Mode, caps: &Caps, disable_thermal: bool) {
             if caps.qcom() {
                 mode.put("/sys/module/qpnp_bsi/parameters/bcl_enabled", on);
             } else {
-                skip_vendor("/sys/module/qpnp_bsi/parameters/bcl_enabled", "Qualcomm", caps);
+                skip_vendor(
+                    "/sys/module/qpnp_bsi/parameters/bcl_enabled",
+                    "Qualcomm",
+                    caps,
+                );
             }
             if caps.mtk() {
                 mode.put(
@@ -121,11 +327,7 @@ pub fn workqueue(mode: Mode, disable_thermal: bool) {
     let val = if disable_thermal { "N" } else { "Y" };
     log_operation!(
         "workqueue",
-        &format!(
-            "setting parameters to '{}' (mode={})",
-            val,
-            mode.label()
-        ),
+        &format!("setting parameters to '{}' (mode={})", val, mode.label()),
         {
             mode.put("/sys/module/workqueue/parameters/power_efficient", val);
             mode.put("/sys/module/workqueue/parameters/disable_numa", val);
@@ -177,10 +379,7 @@ pub fn joyose_restore() {
         },
         {
             if !installed {
-                run(
-                    "cmd",
-                    &["package", "install-existing", "com.xiaomi.joyose"],
-                );
+                run("cmd", &["package", "install-existing", "com.xiaomi.joyose"]);
             }
         }
     );
@@ -197,10 +396,7 @@ pub fn cpufreq(mode: Mode, caps: &Caps, values: [&str; 4]) {
         &format!("cpufreq: applying {:?} (mode={})", values, mode.label()),
     );
     let base = "/proc/cpufreq";
-    mode.put(
-        format!("{}/cpufreq_imax_thermal_protect", base),
-        values[0],
-    );
+    mode.put(format!("{}/cpufreq_imax_thermal_protect", base), values[0]);
     mode.put(format!("{}/cpufreq_sched_disable", base), values[1]);
     mode.put(format!("{}/cpufreq_imax_enable", base), values[2]);
     mode.put(format!("{}/cpufreq_power_mode", base), values[3]);
@@ -263,7 +459,11 @@ pub fn kgsl(mode: Mode, caps: &Caps, disable_thermal: bool) {
         &format!(
             "kgsl: using {}, {} thermal (mode={})",
             dir.display(),
-            if disable_thermal { "disable" } else { "restore" },
+            if disable_thermal {
+                "disable"
+            } else {
+                "restore"
+            },
             mode.label()
         ),
     );
@@ -299,14 +499,15 @@ pub fn ppm(mode: Mode, caps: &Caps, disable_thermal: bool) {
         "INFO",
         &format!(
             "ppm: {} thermal (mode={})",
-            if disable_thermal { "disable" } else { "restore" },
+            if disable_thermal {
+                "disable"
+            } else {
+                "restore"
+            },
             mode.label()
         ),
     );
-    mode.put(
-        "/proc/ppm/enabled",
-        if disable_thermal { "0" } else { "1" },
-    );
+    mode.put("/proc/ppm/enabled", if disable_thermal { "0" } else { "1" });
     let flag = if disable_thermal { "0" } else { "1" };
     for idx in [2, 3, 4, 6, 7] {
         mode.put("/proc/ppm/policy_status", &format!("{} {}", idx, flag));
@@ -324,7 +525,11 @@ pub fn power_supply(mode: Mode, caps: &Caps, disable_thermal: bool) {
             "{} devices, thermal_limit='{}', bcl_enabled={} (mode={})",
             dirs.len(),
             val,
-            if caps.qcom() { "Qualcomm-gated" } else { "skipped, requires Qualcomm" },
+            if caps.qcom() {
+                "Qualcomm-gated"
+            } else {
+                "skipped, requires Qualcomm"
+            },
             mode.label()
         ),
         {
@@ -389,7 +594,11 @@ pub fn msm_thermal(mode: Mode, caps: &Caps, disable_thermal: bool) {
         &format!(
             "msm_thermal: scanning /sys for *msm_thermal*/enabled (mode={}, {})",
             mode.label(),
-            if disable_thermal { "disable" } else { "restore" }
+            if disable_thermal {
+                "disable"
+            } else {
+                "restore"
+            }
         ),
     );
     let predicate = |p: &Path| {
@@ -424,7 +633,10 @@ pub fn msm_thermal(mode: Mode, caps: &Caps, disable_thermal: bool) {
             None => unchanged += 1,
         }
     }
-    log("INFO", &format!("msm_thermal: done ({} unchanged)", unchanged));
+    log(
+        "INFO",
+        &format!("msm_thermal: done ({} unchanged)", unchanged),
+    );
 }
 
 /// EvaElfie (aggressive/amature, chmod 000) and AngelaWhite (balance, chmod 644).
@@ -433,10 +645,7 @@ pub fn mali(mode: Mode, caps: &Caps, disable_thermal: bool) {
     if !caps.mali {
         log(
             "INFO",
-            &format!(
-                "mali: skipped (no Mali GPU detected, soc={:?})",
-                caps.soc
-            ),
+            &format!("mali: skipped (no Mali GPU detected, soc={:?})", caps.soc),
         );
         return;
     }
@@ -472,7 +681,10 @@ pub fn mali(mode: Mode, caps: &Caps, disable_thermal: bool) {
         }
         if let Ok(rd) = fs::read_dir(&dir) {
             for entry in rd.flatten() {
-                if entry.file_name().to_string_lossy().starts_with("throttling")
+                if entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("throttling")
                     && entry.path().is_file()
                 {
                     set_mode(entry.path(), perm);

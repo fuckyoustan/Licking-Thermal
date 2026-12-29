@@ -26,7 +26,6 @@ pub fn run(caps: &Caps, policy: &str, zone: &str) {
 
             ops::siskaeee(mode, caps, true);
             ops::workqueue(mode, true);
-            ops::joyose_remove();
             ops::cpufreq(mode, caps, ["0", "1", "1", "0"]);
             sleep(1);
             ops::gpufreq_power_limited(mode, caps, true);

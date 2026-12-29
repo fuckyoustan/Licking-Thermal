@@ -98,20 +98,7 @@ impl Entry {
                 p.starts_with("/sys/devices/virtual/thermal/")
                     || (p.starts_with("/sys/devices/") && p.contains(".mali/"))
             }
-            Op::Node => {
-                field(&self.value)
-                    && (p.starts_with("/sys/devices/")
-                        || p.starts_with("/sys/module/")
-                        || p == "/sys/kernel/eara_thermal/enable"
-                        || p == "/proc/sys/kernel/sched_boost"
-                        || p.starts_with("/proc/cpufreq/")
-                        || matches!(
-                            p,
-                            "/proc/ppm/enabled"
-                                | "/proc/eem/eem_status"
-                                | "/proc/mtk_batoc_throttling/battery_oc_protect_stop"
-                        ))
-            }
+            Op::Node => field(&self.value) && crate::ops::known_node(p),
             Op::Charge => {
                 field(&self.value)
                     && field(&self.guard)

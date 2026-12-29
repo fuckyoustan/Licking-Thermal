@@ -92,6 +92,9 @@ struct Profile {
 }
 
 impl Profile {
+    fn plan(&self,store:&crate::recovery::Store)->Vec<crate::recovery::Entry>{
+        crate::ops::plan_nodes(&store.baseline,self.hal=="1",self.zone!="0",&self.policy)
+    }
     fn new(package: &str, hal: &str, policy: &str, zone: &str, agghal: &str) -> Self {
         Self {
             package: package.to_string(),
@@ -959,26 +962,7 @@ pub fn run_daemon() {
         ),
     );
 
-    for path in [
-        "/data/vendor/thermal/config",
-        "/data/vendor/thermal/thermal.dump",
-        "/data/vendor/thermal/thermal_history.dump",
-    ] {
-        if fs::remove_file(path).is_ok() {
-            log("INFO", &format!("daemon: removed {}", path));
-        }
-    }
-
     log("INFO", &format!("daemon: started (PID {})", mypid));
-    universal::block_queue();
-
-    let global_policy = read_trim(ZPOLICY);
-    if !global_policy.is_empty() {
-        log("INFO", &format!("daemon: zpolicy='{}', applying", global_policy));
-        universal::zone_policy(&global_policy);
-    } else {
-        log("INFO", "daemon: zpolicy empty, skip");
-    }
 
     if conf_get("DISABLE_PANIC") == "1" {
         log("INFO", "daemon: DISABLE_PANIC=1, running panic scan");
