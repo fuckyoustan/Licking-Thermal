@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
+    Queue,
+    Policy,
     Vendor,
     Joyose,
     Baseline,
@@ -17,6 +19,8 @@ pub enum Kind {
 impl Kind {
     fn name(self) -> &'static str {
         match self {
+            Self::Queue => "queue",
+            Self::Policy => "policy",
             Self::Vendor => "vendor",
             Self::Joyose => "joyose",
             Self::Baseline => "baseline",
@@ -87,6 +91,8 @@ impl Entry {
             return false;
         }
         if (kind == Kind::Charge) != (self.op == Op::Charge)
+            || (kind == Kind::Queue && (self.op != Op::Node || !crate::ops::queue_node(p)))
+            || (kind == Kind::Policy && (self.op != Op::Node || !crate::ops::policy_node(p)))
             || (kind == Kind::Vendor) != (self.op == Op::Vendor)
             || (kind == Kind::Joyose) != (self.op == Op::Joyose)
         {
@@ -225,9 +231,18 @@ impl Store {
             Ok(Some((_, entries))) => store.baseline = entries,
             Ok(None)
                 if create
-                    && ["profile", "charge", "initialized", "supplement", "extended"]
-                        .iter()
-                        .all(|name| matches!(dir.join(name).try_exists(), Ok(false))) => {}
+                    && [
+                        "profile",
+                        "charge",
+                        "initialized",
+                        "supplement",
+                        "extended",
+                        "queue",
+                        "policy",
+                        "boot",
+                    ]
+                    .iter()
+                    .all(|name| matches!(dir.join(name).try_exists(), Ok(false))) => {}
             _ => store.baseline_blocked = true,
         }
         match store.load(Kind::Supplement) {

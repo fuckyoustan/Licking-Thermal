@@ -38,9 +38,19 @@ const KGSL: &[&str] = &[
 ];
 const THERMAL: &str = "/sys/devices/virtual/thermal/";
 const CPU: &str = "/sys/devices/system/cpu/";
+pub const QUEUE: &[&str] = &["iostats", "rotational", "add_random", "iosched/slice_idle"];
+pub fn queue_node(p: &str) -> bool {
+    p.starts_with("/sys/devices/")
+        && p.rsplit_once("/queue/")
+            .is_some_and(|(_, name)| QUEUE.contains(&name))
+}
+pub fn policy_node(p: &str) -> bool {
+    p.starts_with(THERMAL) && p.ends_with("/policy")
+}
 pub fn known_node(p: &str) -> bool {
     let name = p.rsplit('/').next().unwrap_or_default();
     BASE.contains(&p)
+        || queue_node(p)
         || MTK.contains(&p)
         || QCOM.contains(&p)
         || p == SAMSUNG
@@ -56,7 +66,7 @@ pub fn known_node(p: &str) -> bool {
 fn scalar(s: &str) -> bool {
     matches!(s, "Y" | "N" | "enabled" | "disabled") || s.parse::<i64>().is_ok()
 }
-fn policy_name(s: &str) -> bool {
+pub fn policy_name(s: &str) -> bool {
     !s.is_empty()
         && s.bytes()
             .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
@@ -102,6 +112,9 @@ fn target<'a>(p: &str, current: &str, aggressive: bool, policy: &'a str) -> Opti
 
 pub fn discover(caps: &Caps) -> Vec<Entry> {
     let mut files: Vec<PathBuf> = BASE.iter().map(PathBuf::from).collect();
+    for dev in sorted_entries("/sys/block") {
+        files.extend(QUEUE.iter().map(|name| dev.join("queue").join(name)));
+    }
     if caps.mtk() {
         files.extend(crate::mtk::files());
         files.extend(MTK.iter().map(PathBuf::from));
@@ -204,6 +217,30 @@ fn snapshot(e: &mut Entry, mode: u32, value: String, id: &str) -> bool {
 }
 
 pub fn plan_nodes(baseline: &[Entry], aggressive: bool, kill: bool, policy: &str) -> Vec<Entry> {
+    plan_selected(
+        baseline.iter().filter(|e| !queue_node(&e.path)),
+        aggressive,
+        kill,
+        policy,
+    )
+}
+pub fn plan_global(baseline: &[Entry], policy: Option<&str>) -> Vec<Entry> {
+    let selected = baseline.iter().filter(|e| {
+        e.op == Op::Node
+            && if policy.is_some() {
+                policy_node(&e.path)
+            } else {
+                queue_node(&e.path)
+            }
+    });
+    plan_selected(selected, false, false, policy.unwrap_or_default())
+}
+fn plan_selected<'a>(
+    baseline: impl Iterator<Item = &'a Entry>,
+    aggressive: bool,
+    kill: bool,
+    policy: &str,
+) -> Vec<Entry> {
     let Ok(table) = fs::read_to_string("/proc/self/mountinfo") else {
         return Vec::new();
     };

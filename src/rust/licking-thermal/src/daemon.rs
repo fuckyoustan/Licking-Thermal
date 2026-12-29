@@ -796,6 +796,100 @@ Window #2 Window{2 u0 com.game.alpha/.Main}
 #[cfg(test)]
 mod recovery_tests {
     use super::*;
+    #[test]
+    fn boot_lifecycle() {
+        let dir = crate::recovery::tests::dir("boot-once");
+        let mut writes = 0;
+        for pass in 0..3 {
+            let mut store = Store::open(&dir, "id", "one", true).unwrap();
+            store
+                .initialize(|| vec![crate::recovery::tests::sample()])
+                .unwrap();
+            let mut r = Recovery::new(store);
+            if r.claim_boot().unwrap() {
+                let entries = crate::ops::QUEUE
+                    .iter()
+                    .map(|k| {
+                        Entry::new(
+                            crate::recovery::Op::Node,
+                            &format!("/sys/devices/platform/block/sda/queue/{k}"),
+                            "1",
+                            0o644,
+                            "0",
+                        )
+                    })
+                    .collect();
+                assert!(r.io_queue.start(
+                    &r.store,
+                    entries,
+                    |_| {
+                        writes += 1;
+                        true
+                    },
+                    |_| false
+                ));
+            }
+            assert!(r.ready());
+            assert_eq!(writes, 4);
+            assert_eq!(r.io_queue.entries.len(), if pass == 2 { 0 } else { 4 });
+            if pass == 1 {
+                r.return_to_balance();
+                assert!(!r.ready());
+                r.io_queue.restore(&r.store, |_| true);
+                assert!(r.ready());
+            }
+        }
+        let next = Recovery::new(Store::open(&dir, "id", "two", true).unwrap());
+        assert!(next.claim_boot().unwrap());
+    }
+    #[test]
+    fn live_policy_and_idle() {
+        use std::cell::RefCell;
+        let dir = crate::recovery::tests::dir("policy");
+        let mut r = Recovery::new(Store::open(&dir, "id", "boot", true).unwrap());
+        let value = RefCell::new(String::from("fair_share"));
+        let mut scans = 0;
+        let mut reads = 0;
+        for name in ["user_space", "step_wise", "step_wise", ""] {
+            assert!(r.policy_with(
+                name,
+                |_, s| {
+                    scans += 1;
+                    vec![Entry::new(
+                        crate::recovery::Op::Node,
+                        "/sys/devices/virtual/thermal/thermal_zone0/policy",
+                        &value.borrow(),
+                        0o644,
+                        s,
+                    )]
+                },
+                |e| {
+                    value.replace(e.applied.clone());
+                    true
+                },
+                |e| {
+                    value.replace(e.value.clone());
+                    true
+                }
+            ));
+            assert_eq!(
+                *value.borrow(),
+                if name.is_empty() { "fair_share" } else { name }
+            );
+            for _ in 0..1000 {
+                assert!(r.policy_with(
+                    name,
+                    |_, _| {
+                        reads += 1;
+                        vec![]
+                    },
+                    |_| panic!(),
+                    |_| panic!()
+                ));
+            }
+        }
+        assert_eq!((scans, reads), (2, 0));
+    }
     fn both() -> Recovery {
         let dir = crate::recovery::tests::dir("retry");
         let store = Store::open(&dir, "id", "boot", true).unwrap();
@@ -959,7 +1053,65 @@ enum Job {
     Manual,
 }
 
+struct GlobalNodes {
+    kind: Kind,
+    job: Job,
+    entries: Vec<Entry>,
+    dirty: bool,
+}
+impl GlobalNodes {
+    fn load(store: &Store, kind: Kind) -> Self {
+        let mut entries = Vec::new();
+        let mut job = load_session(store, kind, &mut entries);
+        if kind == Kind::Queue && job == Job::Pending {
+            job = Job::Done;
+        }
+        Self {
+            kind,
+            entries,
+            job,
+            dirty: false,
+        }
+    }
+    fn queue(&mut self) {
+        if !self.entries.is_empty() && self.job == Job::Done {
+            self.job = Job::Pending;
+        }
+    }
+    fn restore(&mut self, store: &Store, mut undo: impl FnMut(&Entry) -> bool) {
+        if self.job != Job::Pending {
+            return;
+        }
+        let before = self.entries.len();
+        self.entries.retain(|e| !undo(e));
+        if self.dirty || before != self.entries.len() {
+            self.dirty = store.save(self.kind, &self.entries).is_err();
+        }
+        if !self.dirty && self.entries.is_empty() {
+            self.job = Job::Done;
+        }
+    }
+    fn start(
+        &mut self,
+        store: &Store,
+        entries: Vec<Entry>,
+        apply: impl FnMut(&Entry) -> bool,
+        undo: impl FnMut(&Entry) -> bool,
+    ) -> bool {
+        if self.job != Job::Done || !self.entries.is_empty() {
+            return false;
+        }
+        if !balance::run_batch(store, self.kind, &mut self.entries, entries, apply, undo) {
+            self.queue();
+        }
+        self.job == Job::Done
+    }
+}
 struct Recovery {
+    io_queue: GlobalNodes,
+    policy: GlobalNodes,
+    last_policy: String,
+    prepared: bool,
     persistent: Option<crate::persistent::Persistent>,
     store: Store,
     profile: Vec<Entry>,
@@ -1001,6 +1153,10 @@ impl Recovery {
             .ok();
         let blocked = store.baseline_blocked || persistent.is_none();
         Self {
+            io_queue: GlobalNodes::load(&store, Kind::Queue),
+            policy: GlobalNodes::load(&store, Kind::Policy),
+            last_policy: String::new(),
+            prepared: false,
             persistent,
             store,
             profile,
@@ -1014,6 +1170,77 @@ impl Recovery {
         }
     }
 
+    fn claim_boot(&self) -> io::Result<bool> {
+        match fs::read_to_string(self.store.dir.join("boot")) {
+            Ok(id) if id == self.store.boot => return Ok(false),
+            Ok(_) => (),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+            Err(e) => return Err(e),
+        }
+        self.store.publish("boot", self.store.boot.as_bytes())?;
+        Ok(true)
+    }
+    fn boot_once(&mut self) -> bool {
+        match self.claim_boot() {
+            Ok(false) => return true,
+            Err(e) => {
+                log("ERROR", &format!("Boot marker unavailable: {e}"));
+                self.blocked = true;
+                return false;
+            }
+            Ok(true) => (),
+        }
+        let entries = crate::ops::plan_global(&self.store.baseline, None);
+        self.io_queue.start(
+            &self.store,
+            entries,
+            balance::apply_node,
+            balance::restore_node,
+        ) && self.persistent.as_mut().is_some_and(|p| p.vendor())
+    }
+    fn return_to_balance(&mut self) {
+        self.io_queue.queue();
+        if let Some(p) = self.persistent.as_mut() {
+            p.queue(true);
+        }
+    }
+    fn sync_policy(&mut self, policy: &str) -> bool {
+        self.policy_with(
+            policy,
+            |s, v| crate::ops::plan_global(&s.baseline, Some(v)),
+            balance::apply_node,
+            balance::restore_node,
+        )
+    }
+    fn policy_with(
+        &mut self,
+        policy: &str,
+        plan: impl FnOnce(&Store, &str) -> Vec<Entry>,
+        apply: impl FnMut(&Entry) -> bool,
+        mut undo: impl FnMut(&Entry) -> bool,
+    ) -> bool {
+        if !self.ready() {
+            return false;
+        }
+        if self.last_policy == policy || (!policy.is_empty() && !crate::ops::policy_name(policy)) {
+            return true;
+        }
+        self.last_policy.clear();
+        self.policy.queue();
+        self.policy.restore(&self.store, &mut undo);
+        if self.policy.job != Job::Done {
+            return false;
+        }
+        if !policy.is_empty()
+            && !self
+                .policy
+                .start(&self.store, plan(&self.store, policy), apply, undo)
+        {
+            return false;
+        }
+        self.last_policy = policy.into();
+        true
+    }
     fn check_legacy(&self, root: &Path) -> io::Result<()> {
         let backup = root.join("chargebackup.txt");
         let state = read_trim(root.join("CurrentState"));
@@ -1063,8 +1290,25 @@ impl Recovery {
         Ok(())
     }
 
+    fn startup(&mut self, daemon: bool) {
+        if !self.ready() || self.prepared {
+            return;
+        }
+        if let Err(e) = self.prepare(daemon) {
+            log("ERROR", &e.to_string());
+            self.blocked = true;
+            return;
+        }
+        self.prepared = true;
+        if (daemon && !self.boot_once()) || !self.sync_policy(&read_trim(ZPOLICY)) {
+            self.return_to_balance();
+            self.retry(Instant::now());
+        }
+    }
     fn ready(&self) -> bool {
         !self.blocked
+            && self.io_queue.job == Job::Done
+            && self.policy.job == Job::Done
             && self.thermal == Job::Done
             && self.power == Job::Done
             && self.persistent.as_ref().is_some_and(|p| p.ready())
@@ -1126,10 +1370,16 @@ impl Recovery {
         if self.power == Job::Pending {
             self.power = power(self);
         }
+        self.io_queue.restore(&self.store, balance::restore_node);
+        if self.thermal == Job::Done {
+            self.policy.restore(&self.store, balance::restore_node);
+        }
         if let Some(p) = self.persistent.as_mut() {
             p.restore();
         }
         if self.thermal == Job::Pending
+            || self.io_queue.job == Job::Pending
+            || (self.policy.job == Job::Pending && self.thermal == Job::Done)
             || self.power == Job::Pending
             || self.persistent.as_ref().is_some_and(|p| p.retryable())
         {
@@ -1247,9 +1497,7 @@ pub fn run_command(command: &str, args: &[String]) -> i32 {
     }
     let mut r = Recovery::new(store);
     if command == "balance" || command == "uninstall" {
-        if let Some(p) = r.persistent.as_mut() {
-            p.queue(true);
-        }
+        r.return_to_balance();
     }
     for attempt in 1..=MAX_STARTUP_RESTORE_ATTEMPTS {
         let done = r.retry(Instant::now());
@@ -1261,12 +1509,7 @@ pub fn run_command(command: &str, args: &[String]) -> i32 {
     if command == "uninstall" {
         return exit_code(r.persistent.as_ref().is_some_and(|p| p.ready()));
     }
-    if r.ready() {
-        if let Err(e) = r.prepare(daemon) {
-            log("ERROR", &e.to_string());
-            r.blocked = true;
-        }
-    }
+    r.startup(daemon);
     if !r.ready() {
         report("RestoreFailed");
         if !daemon || r.next.is_none() {
@@ -1328,6 +1571,13 @@ fn monitor(mut r: Recovery) {
                     return;
                 }
                 sleep(5);
+                continue;
+            }
+            r.startup(true);
+            if !r.ready() {
+                if r.next.is_none() {
+                    return;
+                }
                 continue;
             }
             last_state = r.state(false);
@@ -1475,6 +1725,9 @@ fn monitor(mut r: Recovery) {
         );
         let disable = charge_action == FastChargeTransition::Disable;
         if restore || disable {
+            if transition == Transition::RestoreToNormal {
+                r.return_to_balance();
+            }
             r.queue(restore, disable);
             r.retry(Instant::now());
             if restore {
@@ -1484,7 +1737,11 @@ fn monitor(mut r: Recovery) {
             if disable && r.power == Job::Done {
                 notify("Fast Charge", "Charging settings restored");
             }
-            if transition == Transition::RestoreToNormal && r.ready() {
+        }
+        if r.ready() && current_profile.is_none() {
+            if !r.sync_policy(&global_policy) {
+                r.retry(Instant::now());
+            } else if transition == Transition::RestoreToNormal {
                 notify("Thermal", "Balance mode restored");
             }
         }

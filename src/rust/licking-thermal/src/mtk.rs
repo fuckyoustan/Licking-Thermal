@@ -60,7 +60,7 @@ fn zone(raw: &str) -> Option<String> {
     {
         return None;
     }
-    for trip in tokens[1..31].chunks_exact(3) {
+    for trip in tokens[1..31].as_chunks::<3>().0 {
         trip[0].parse::<i32>().ok()?;
         if trip[1].parse::<u8>().ok()? > 3
             || trip[2].len() > 19
