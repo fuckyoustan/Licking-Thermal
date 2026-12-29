@@ -52,6 +52,7 @@
   "asPolicyDesc": "熱に対するシステムの反応",
   "statusActive": "動作中 ✨",
   "statusBalanced": "バランス 😴",
+  "statusRestoreFailed": "復元に失敗しました",
   "statusDisabled": "無効 ❌",
   "toastSaved": "正常に保存されました",
   "toastAppEnabled": "このアプリで有効にしました",

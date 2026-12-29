@@ -4,7 +4,6 @@ use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -13,16 +12,6 @@ pub const MODPATH: &str = "/data/adb/modules/LickingT";
 pub const LOG_FILE: &str = "/data/adb/modules/LickingT/LickT.log";
 
 static CURRENT_TAG: OnceLock<Mutex<String>> = OnceLock::new();
-static OPERATION_FAILURES: AtomicUsize = AtomicUsize::new(0);
-
-fn record_operation_failure() {
-    OPERATION_FAILURES.fetch_add(1, Ordering::Relaxed);
-}
-
-pub fn operation_failure_count() -> usize {
-    OPERATION_FAILURES.load(Ordering::Relaxed)
-}
-
 fn tag_cell() -> &'static Mutex<String> {
     CURRENT_TAG.get_or_init(|| Mutex::new("service".to_string()))
 }
@@ -96,10 +85,6 @@ pub fn exists<P: AsRef<Path>>(p: P) -> bool {
     p.as_ref().exists()
 }
 
-pub fn is_file<P: AsRef<Path>>(p: P) -> bool {
-    p.as_ref().is_file()
-}
-
 pub fn is_dir<P: AsRef<Path>>(p: P) -> bool {
     p.as_ref().is_dir()
 }
@@ -143,69 +128,11 @@ pub fn set_mode<P: AsRef<Path>>(p: P, mode: u32) {
     let path = p.as_ref();
     match fs::set_permissions(path, fs::Permissions::from_mode(mode)) {
         Ok(_) => {}
-        Err(e) => {
-            record_operation_failure();
-            log(
-                "ERROR",
-                &format!("chmod {:o} {} failed: {}", mode, path.display(), e),
-            )
-        }
-    }
-}
-
-/// chmod many files at once without one log line per file (bulk operations).
-pub fn chmod_bulk(files: &[PathBuf], mode: u32) {
-    let mut ok = 0usize;
-    let mut failed = 0usize;
-    let mut last_error = String::new();
-    for file in files {
-        match fs::set_permissions(file, fs::Permissions::from_mode(mode)) {
-            Ok(_) => ok += 1,
-            Err(e) => {
-                record_operation_failure();
-                failed += 1;
-                last_error = e.to_string();
-                if failed <= 5 {
-                    log(
-                        "ERROR",
-                        &format!("chmod {:o} {} failed: {}", mode, file.display(), e),
-                    );
-                }
-            }
-        }
-    }
-    if failed > 5 {
-        log(
+        Err(e) => log(
             "ERROR",
-            &format!(
-                "chmod {:o}: {} more failure(s), last error: {}",
-                mode,
-                failed - 5,
-                last_error
-            ),
-        );
-    }
-    log(
-        "INFO",
-        &format!(
-            "chmod {:o}: {} file(s) processed ({} ok, {} failed)",
-            mode,
-            files.len(),
-            ok,
-            failed
+            &format!("chmod {:o} {} failed: {}", mode, path.display(), e),
         ),
-    );
-}
-
-/// Write a sysfs node without logging every success (bulk operations).
-pub fn put_bulk(p: &Path, val: &str) -> std::io::Result<()> {
-    if !p.is_file() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            "file not found",
-        ));
     }
-    fs::write(p, val)
 }
 
 pub fn add_write_bit<P: AsRef<Path>>(p: P) {
@@ -214,23 +141,6 @@ pub fn add_write_bit<P: AsRef<Path>>(p: P) {
         set_mode(p, mode);
     }
 }
-pub fn put<P: AsRef<Path>>(p: P, val: &str) {
-    let path = p.as_ref();
-    if !path.is_file() {
-        return;
-    }
-    match fs::write(path, val) {
-        Ok(_) => {}
-        Err(e) => {
-            record_operation_failure();
-            log(
-                "ERROR",
-                &format!("write {} = '{}' failed: {}", path.display(), val, e),
-            )
-        }
-    }
-}
-
 /// echo "$val" > "$p"  (trailing newline, only if regular file exists)
 pub fn echo<P: AsRef<Path>>(p: P, val: &str) {
     let path = p.as_ref();
@@ -239,52 +149,11 @@ pub fn echo<P: AsRef<Path>>(p: P, val: &str) {
     }
     match fs::write(path, format!("{}\n", val)) {
         Ok(_) => {}
-        Err(e) => {
-            record_operation_failure();
-            log(
-                "ERROR",
-                &format!("echo {} = '{}' failed: {}", path.display(), val, e),
-            )
-        }
+        Err(e) => log(
+            "ERROR",
+            &format!("echo {} = '{}' failed: {}", path.display(), val, e),
+        ),
     }
-}
-
-/// Miyabi mode used by aggressive/amature: chmod 644 then write (no newline)
-pub fn put644<P: AsRef<Path>>(p: P, val: &str) {
-    let path = p.as_ref();
-    if !path.is_file() {
-        return;
-    }
-    set_mode(path, 0o644);
-    match fs::write(path, val) {
-        Ok(_) => {}
-        Err(e) => {
-            record_operation_failure();
-            log(
-                "ERROR",
-                &format!("write {} = '{}' failed: {}", path.display(), val, e),
-            )
-        }
-    }
-}
-
-/// Miyabi mode used by balance: write (no newline) then chmod 444
-pub fn put444<P: AsRef<Path>>(p: P, val: &str) {
-    let path = p.as_ref();
-    if !path.is_file() {
-        return;
-    }
-    match fs::write(path, val) {
-        Ok(_) => {}
-        Err(e) => {
-            record_operation_failure();
-            log(
-                "ERROR",
-                &format!("write {} = '{}' failed: {}", path.display(), val, e),
-            )
-        }
-    }
-    set_mode(path, 0o444);
 }
 
 /// plain overwrite, creates the file if needed (state/config files)
@@ -301,13 +170,10 @@ pub fn write_file<P: AsRef<Path>>(p: P, content: impl AsRef<[u8]>) {
                 bytes.len()
             ),
         ),
-        Err(e) => {
-            record_operation_failure();
-            log(
-                "ERROR",
-                &format!("writefile {} failed: {}", path.display(), e),
-            )
-        }
+        Err(e) => log(
+            "ERROR",
+            &format!("writefile {} failed: {}", path.display(), e),
+        ),
     }
 }
 
@@ -424,39 +290,6 @@ fn walk<F: Fn(&Path) -> bool>(dir: &Path, pred: &F, out: &mut Vec<PathBuf>) {
             out.push(path);
         }
     }
-}
-
-/// Depth-first search for the first directory below `root` where
-/// `dir.file_name() == name` and `dir.parent().file_name() == parent`.
-pub fn find_nested_dir(root: &str, parent: &str, name: &str) -> Option<PathBuf> {
-    fn dfs(dir: &Path, parent: &str, name: &str, depth: usize) -> Option<PathBuf> {
-        if depth > 12 {
-            return None;
-        }
-        let rd = fs::read_dir(dir).ok()?;
-        for entry in rd.flatten() {
-            let path = entry.path();
-            if !path.is_dir() {
-                continue;
-            }
-            let fname = entry.file_name().to_string_lossy().to_string();
-            if fname == name {
-                if let Some(p) = path.parent() {
-                    if p.file_name()
-                        .map(|n| n.to_string_lossy() == parent)
-                        .unwrap_or(false)
-                    {
-                        return Some(path);
-                    }
-                }
-            }
-            if let Some(found) = dfs(&path, parent, name, depth + 1) {
-                return Some(found);
-            }
-        }
-        None
-    }
-    dfs(Path::new(root), parent, name, 0)
 }
 
 pub fn dedupe(paths: Vec<PathBuf>) -> Vec<PathBuf> {

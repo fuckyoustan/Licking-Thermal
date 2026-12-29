@@ -1,5 +1,3 @@
-mod aggressive;
-mod amature;
 mod balance;
 mod charge;
 mod chip;
@@ -14,22 +12,8 @@ fn main() {
     let command = args.get(1).map(|s| s.as_str()).unwrap_or("daemon");
 
     match command {
-        "daemon" => {
-            daemon::run_daemon();
-        }
-        "aggressive" | "amature" => {
-            let caps = chip::detect();
-            let policy = args.get(2).cloned().unwrap_or_default();
-            let zone = args.get(3).cloned().unwrap_or_default();
-            if command == "aggressive" {
-                aggressive::run(&caps, &policy, &zone);
-            } else {
-                amature::run(&caps, &policy, &zone);
-            }
-        }
-        "balance" => {
-            let caps = chip::detect();
-            balance::run(&caps);
+        "daemon" | "aggressive" | "amature" | "balance" => {
+            std::process::exit(daemon::run_command(command, &args));
         }
         "detect" => {
             util::set_tag("detect");

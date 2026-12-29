@@ -1,12 +1,12 @@
-use std::fs::{self, OpenOptions};
-use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::fs;
+use std::io;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
-use crate::aggressive;
-use crate::amature;
 use crate::balance;
+use crate::charge::{self, Charge};
 use crate::chip;
+use crate::recovery::{invalid, Entry, Kind, Store};
 use crate::universal;
 use crate::util::*;
 
@@ -92,8 +92,13 @@ struct Profile {
 }
 
 impl Profile {
-    fn plan(&self,store:&crate::recovery::Store)->Vec<crate::recovery::Entry>{
-        crate::ops::plan_nodes(&store.baseline,self.hal=="1",self.zone!="0",&self.policy)
+    fn plan(&self, store: &crate::recovery::Store) -> Vec<crate::recovery::Entry> {
+        crate::ops::plan_nodes(
+            &store.baseline,
+            self.hal == "1",
+            self.zone != "0",
+            &self.policy,
+        )
     }
     fn new(package: &str, hal: &str, policy: &str, zone: &str, agghal: &str) -> Self {
         Self {
@@ -104,7 +109,6 @@ impl Profile {
             agghal: agghal.to_string(),
         }
     }
-
 }
 
 fn push_unique(packages: &mut Vec<String>, package: String) {
@@ -170,7 +174,10 @@ fn parse_focused_packages(dump: &str) -> Vec<String> {
 }
 
 fn window_package(line: &str) -> String {
-    let candidate = line.split_once("Window{").map(|(_, rest)| rest).unwrap_or(line);
+    let candidate = line
+        .split_once("Window{")
+        .map(|(_, rest)| rest)
+        .unwrap_or(line);
     candidate
         .split_whitespace()
         .find(|token| token.contains('/'))
@@ -218,10 +225,9 @@ fn visible_window_block(block: &str) -> bool {
     let policy_visible = block.contains("mPolicyVisibility=true")
         || block.contains("mPolicyVisibilityAfterAnim=true")
         || block.contains("mVisible=true");
-    let visible = (block.contains("isOnScreen=true")
-        && block.contains("mHasSurface=true")
-        && policy_visible)
-        || (block.contains("mVisible=true") && block.contains("mHasSurface=true"));
+    let visible =
+        (block.contains("isOnScreen=true") && block.contains("mHasSurface=true") && policy_visible)
+            || (block.contains("mVisible=true") && block.contains("mHasSurface=true"));
     let hidden = block.contains("isOnScreen=false")
         || block.contains("mPolicyVisibility=false")
         || block.contains("mHidden=true");
@@ -234,13 +240,14 @@ fn parse_visible_windows(dump: &str) -> Vec<VisibleWindow> {
     let mut package = String::new();
 
     let flush = |block: &str, package: &str, out: &mut Vec<VisibleWindow>| {
-        if !package.is_empty() && visible_window_block(block) {
-            if !out.iter().any(|window| window.package == package) {
-                out.push(VisibleWindow {
-                    package: package.to_string(),
-                    bounds: parse_window_bounds(block),
-                });
-            }
+        if !package.is_empty()
+            && visible_window_block(block)
+            && !out.iter().any(|window| window.package == package)
+        {
+            out.push(VisibleWindow {
+                package: package.to_string(),
+                bounds: parse_window_bounds(block),
+            });
         }
     };
 
@@ -279,20 +286,21 @@ fn visible_packages_with_focus(dump: &str, focused_package: &str) -> Vec<String>
     let Some(focused_bounds) = focused.bounds.as_ref() else {
         return windows.into_iter().map(|window| window.package).collect();
     };
-    let Some((min_left, min_top, max_right, max_bottom)) = bounds.iter().fold(
-        None,
-        |acc: Option<(i32, i32, i32, i32)>, bounds| {
-            Some(match acc {
-                Some((left, top, right, bottom)) => (
-                    left.min(bounds.left),
-                    top.min(bounds.top),
-                    right.max(bounds.right),
-                    bottom.max(bounds.bottom),
-                ),
-                None => (bounds.left, bounds.top, bounds.right, bounds.bottom),
+    let Some((min_left, min_top, max_right, max_bottom)) =
+        bounds
+            .iter()
+            .fold(None, |acc: Option<(i32, i32, i32, i32)>, bounds| {
+                Some(match acc {
+                    Some((left, top, right, bottom)) => (
+                        left.min(bounds.left),
+                        top.min(bounds.top),
+                        right.max(bounds.right),
+                        bottom.max(bounds.bottom),
+                    ),
+                    None => (bounds.left, bounds.top, bounds.right, bounds.bottom),
+                })
             })
-        },
-    ) else {
+    else {
         return windows.into_iter().map(|window| window.package).collect();
     };
 
@@ -399,10 +407,26 @@ fn profile_for_package(package: &str, global: &Profile) -> Option<Profile> {
 
     Some(Profile::new(
         package,
-        if config.0.is_empty() { &global.hal } else { &config.0 },
-        if config.1.is_empty() { &global.policy } else { &config.1 },
-        if config.2.is_empty() { &global.zone } else { &config.2 },
-        if config.3.is_empty() { &global.agghal } else { &config.3 },
+        if config.0.is_empty() {
+            &global.hal
+        } else {
+            &config.0
+        },
+        if config.1.is_empty() {
+            &global.policy
+        } else {
+            &config.1
+        },
+        if config.2.is_empty() {
+            &global.zone
+        } else {
+            &config.2
+        },
+        if config.3.is_empty() {
+            &global.agghal
+        } else {
+            &config.3
+        },
     ))
 }
 
@@ -443,6 +467,7 @@ fn strip_bracket_prefix(rest: &str) -> String {
 fn update_description() {
     let state = read_trim(STATE_FILE);
     let target = match state.as_str() {
+        "RestoreFailed" => "[ Restore failed ] ",
         "Horny" => "[ ✨ Running ] ",
         "NotHorny" => "[ 😴 Balance Mode ] ",
         _ => "[ ❌ Not Working ] ",
@@ -531,9 +556,9 @@ fn transition_kind(
 #[cfg(test)]
 mod tests {
     use super::{
-        fast_charge_transition, parse_focused_packages, parse_visible_window_packages,
-        command_line_is_lickt, select_visible_game, transition_kind, visible_packages_with_focus,
-        startup_restore_should_retry, FastChargeTransition, Profile, Transition,
+        command_line_is_lickt, fast_charge_transition, parse_focused_packages,
+        parse_visible_window_packages, select_visible_game, startup_restore_should_retry,
+        transition_kind, visible_packages_with_focus, FastChargeTransition, Profile, Transition,
         MAX_STARTUP_RESTORE_ATTEMPTS,
     };
 
@@ -652,11 +677,11 @@ Window #2 Window{2 u0 com.game.alpha/.Main}
         "#;
 
         assert_eq!(
-            visible_packages_with_focus(&fullscreen, "com.whatsapp"),
+            visible_packages_with_focus(fullscreen, "com.whatsapp"),
             vec!["com.whatsapp".to_string()]
         );
         assert_eq!(
-            visible_packages_with_focus(&floating, "com.whatsapp"),
+            visible_packages_with_focus(floating, "com.whatsapp"),
             vec!["com.whatsapp".to_string(), "com.game.alpha".to_string()]
         );
     }
@@ -690,7 +715,10 @@ Window #2 Window{2 u0 com.game.alpha/.Main}
         let alpha = Profile::new("com.game.alpha", "1", "stepwise", "0", "1");
         let beta = Profile::new("com.game.beta", "0", "stepwise", "1", "0");
 
-        assert_eq!(transition_kind(Some(&alpha), Some(&alpha), true), Transition::None);
+        assert_eq!(
+            transition_kind(Some(&alpha), Some(&alpha), true),
+            Transition::None
+        );
         assert_eq!(
             transition_kind(Some(&alpha), Some(&beta), true),
             Transition::SwitchProfile
@@ -750,302 +778,440 @@ Window #2 Window{2 u0 com.game.alpha/.Main}
     #[test]
     fn pid_identity_accepts_only_lickt_command_lines() {
         assert!(command_line_is_lickt("/system/bin/LickT\0daemon\0"));
-        assert!(!command_line_is_lickt("/system/bin/surfaceflinger\0/data/LickT\0"));
+        assert!(!command_line_is_lickt(
+            "/system/bin/surfaceflinger\0/data/LickT\0"
+        ));
         assert!(!command_line_is_lickt("/system/bin/surfaceflinger\0"));
     }
 
     #[test]
     fn startup_restore_stops_retrying_after_maximum_attempts() {
         assert!(startup_restore_should_retry(false, 1));
-        assert!(!startup_restore_should_retry(false, MAX_STARTUP_RESTORE_ATTEMPTS));
+        assert!(!startup_restore_should_retry(
+            false,
+            MAX_STARTUP_RESTORE_ATTEMPTS
+        ));
         assert!(!startup_restore_should_retry(true, 1));
     }
 }
 
-fn power_supply_patterns(names: &[&str]) -> Vec<PathBuf> {
-    let mut nodes = Vec::new();
-    for dir in crate::ops::power_supply_dirs() {
-        for name in names {
-            let node = dir.join(name);
-            if node.is_file() {
-                nodes.push(node);
-            }
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+    fn both() -> Recovery {
+        let dir = crate::recovery::tests::dir("retry");
+        let store = Store::open(&dir, "id", "boot", true).unwrap();
+        let mut r = Recovery::new(store);
+        r.thermal = Job::Pending;
+        r.power = Job::Pending;
+        r
+    }
+    #[test]
+    fn failed_startup() {
+        let mut r = both();
+        let mut now = Instant::now();
+        for delay in [5, 5, 10, 20, 40, 60, 60] {
+            assert!(!r.retry_with(now, |_| Job::Pending, |_| Job::Pending));
+            assert!(!r.ready());
+            assert_eq!(r.state(false), "RestoreFailed");
+            assert_eq!(r.next.unwrap().duration_since(now).as_secs(), delay);
+            assert!(!r.retry_with(now, |_| panic!(), |_| panic!()));
+            now = r.next.unwrap();
         }
     }
-    dedupe(nodes)
+    #[test]
+    fn independent_retry() {
+        let mut r = both();
+        let (mut t, mut c) = (0, 0);
+        let now = Instant::now();
+        for tick in 0..3 {
+            r.retry_with(
+                now + Duration::from_secs(tick * 5),
+                |_| {
+                    t += 1;
+                    if t < 3 {
+                        Job::Pending
+                    } else {
+                        Job::Done
+                    }
+                },
+                |_| {
+                    c += 1;
+                    Job::Done
+                },
+            );
+        }
+        assert_eq!((t, c), (3, 1));
+        assert!(r.ready());
+        assert_eq!(r.state(false), "NotHorny");
+        for tick in 0..100 {
+            assert!(r.retry_with(
+                now + Duration::from_secs(tick * 5),
+                |_| panic!(),
+                |_| panic!()
+            ));
+        }
+    }
+    #[test]
+    fn manual_failure_still_restores_other_side() {
+        let mut r = both();
+        let now = Instant::now();
+        assert!(!r.retry_with(now, |_| Job::Manual, |_| Job::Pending));
+        assert!(!r.retry_with(now + Duration::from_secs(5), |_| panic!(), |_| Job::Done));
+        assert_eq!(r.power, Job::Done);
+        assert!(r.next.is_none());
+        assert_eq!(r.state(true), "RestoreFailed");
+    }
+    #[test]
+    fn cli_failure() {
+        assert_ne!(super::exit_code(false), 0);
+        assert_eq!(super::exit_code(true), 0);
+    }
+    #[test]
+    fn stale_records_never_replay() {
+        let dir = crate::recovery::tests::dir("stale");
+        let mut store = Store::open(&dir, "id", "one", true).unwrap();
+        store
+            .initialize(|| vec![crate::recovery::tests::sample()])
+            .unwrap();
+        store.save(Kind::Profile, &store.baseline).unwrap();
+        drop(store);
+        let store = Store::open(&dir, "id", "two", false).unwrap();
+        assert!(store.session(Kind::Profile).unwrap().is_empty());
+        assert!(dir.join("profile.expired").exists());
+    }
 }
 
-fn apply_and_backup(backup: &Path, target: &str, nodes: &[PathBuf]) -> bool {
-    for node in nodes {
-        let orig = match fs::read_to_string(node) {
-            Ok(value) => value.trim_end_matches(['\n', '\r']).to_string(),
-            Err(error) => {
-                log(
-                    "ERROR",
-                    &format!("fast charge: cannot back up {}: {}", node.display(), error),
-                );
-                return false;
-            }
-        };
-        let mut file = match OpenOptions::new().create(true).append(true).open(backup) {
-            Ok(file) => file,
-            Err(error) => {
-                log(
-                    "ERROR",
-                    &format!("fast charge: cannot open backup {}: {}", backup.display(), error),
-                );
-                return false;
-            }
-        };
-        if let Err(error) = writeln!(file, "{}|{}", node.display(), orig) {
+#[derive(Debug, Default, PartialEq, Eq)]
+enum Job {
+    #[default]
+    Done,
+    Pending,
+    Manual,
+}
+
+struct Recovery {
+    store: Store,
+    profile: Vec<Entry>,
+    charge: Charge,
+    thermal: Job,
+    power: Job,
+    blocked: bool,
+    next: Option<Instant>,
+    failures: usize,
+}
+
+fn load_session(store: &Store, kind: Kind, entries: &mut Vec<Entry>) -> Job {
+    match store.session(kind) {
+        Ok(data) if data.is_empty() => Job::Done,
+        Ok(data) => {
+            *entries = data;
+            Job::Pending
+        }
+        Err(e) => {
             log(
                 "ERROR",
-                &format!("fast charge: cannot write backup {}: {}", backup.display(), error),
+                &format!("{kind:?} record requires manual review: {e}"),
             );
+            Job::Manual
+        }
+    }
+}
+
+impl Recovery {
+    fn new(store: Store) -> Self {
+        let mut profile = Vec::new();
+        let mut charge = Charge::default();
+        let thermal = load_session(&store, Kind::Profile, &mut profile);
+        let power = load_session(&store, Kind::Charge, &mut charge.pending);
+        Self {
+            store,
+            profile,
+            charge,
+            thermal,
+            power,
+            blocked: false,
+            next: None,
+            failures: 0,
+        }
+    }
+
+    fn prepare(&mut self, daemon: bool) -> io::Result<()> {
+        let legacy = Path::new(MODPATH).join("HalMountFallback").try_exists()?
+            || Path::new(AGGHAL_STATE).try_exists()?
+            || (self.store.baseline.is_empty()
+                && (read_trim(STATE_FILE) == "Horny"
+                    || (Path::new(MODPATH).join("CurrentZoneState").try_exists()?
+                        && read_trim(STATE_FILE) != "NotHorny")));
+        let manual = self.store.dir.join("legacy.review");
+        if legacy && !manual.try_exists()? {
+            self.store.publish(
+                "legacy.review",
+                b"Check previous profile changes before activation\n",
+            )?;
+        }
+        if !charge::legacy_ready(
+            &self.store,
+            Path::new(CHARGE_BACKUP),
+            manual.try_exists()? || !self.ready(),
+        )? && (manual.try_exists()? || Path::new(CHARGE_BACKUP).try_exists()?)
+        {
+            return Err(io::Error::other(
+                "legacy changes: reboot for charge backup or inspect unresolved markers",
+            ));
+        }
+        if daemon && self.ready() {
+            self.store
+                .initialize(|| crate::ops::discover(&chip::detect()))?;
+        }
+        Ok(())
+    }
+
+    fn ready(&self) -> bool {
+        !self.blocked && self.thermal == Job::Done && self.power == Job::Done
+    }
+    fn state(&self, active: bool) -> &'static str {
+        if !self.ready() {
+            "RestoreFailed"
+        } else if active {
+            "Horny"
+        } else {
+            "NotHorny"
+        }
+    }
+    fn restore_profile(&mut self) -> Job {
+        universal::restore_mounts(&self.store, &mut self.profile);
+        balance::restore_nodes(&mut self.profile);
+        if !self
+            .profile
+            .iter()
+            .any(|e| e.op == crate::recovery::Op::Hal)
+        {
+            universal::restore_services(&mut self.profile);
+        }
+        if self.store.save(Kind::Profile, &self.profile).is_ok() && self.profile.is_empty() {
+            Job::Done
+        } else {
+            Job::Pending
+        }
+    }
+    fn restore_power(&mut self) -> Job {
+        if self.charge.restore(&self.store) {
+            Job::Done
+        } else if self.charge.manual {
+            Job::Manual
+        } else {
+            Job::Pending
+        }
+    }
+    fn retry(&mut self, now: Instant) -> bool {
+        self.retry_with(now, Self::restore_profile, Self::restore_power)
+    }
+    fn retry_with(
+        &mut self,
+        now: Instant,
+        thermal: impl FnOnce(&mut Self) -> Job,
+        power: impl FnOnce(&mut Self) -> Job,
+    ) -> bool {
+        if self.next.is_some_and(|deadline| now < deadline) {
             return false;
         }
-        set_mode(node, 0o666);
-        echo(node, target);
+        if self.thermal == Job::Pending {
+            self.thermal = thermal(self);
+        }
+        if self.power == Job::Pending {
+            self.power = power(self);
+        }
+        if self.thermal == Job::Pending || self.power == Job::Pending {
+            self.failures = self.failures.saturating_add(1);
+            let delay = if self.failures < MAX_STARTUP_RESTORE_ATTEMPTS {
+                5
+            } else {
+                (10u64 << (self.failures - MAX_STARTUP_RESTORE_ATTEMPTS).min(3)).min(60)
+            };
+            self.next = Some(now + Duration::from_secs(delay));
+        } else {
+            self.next = None;
+            self.failures = 0;
+        }
+        self.ready()
     }
-    true
+    fn apply(&mut self, profile: &Profile) -> bool {
+        if !self.ready() {
+            return false;
+        }
+        let mut entries = profile.plan(&self.store);
+        let hal = profile.hal == "1" && profile.agghal == "1";
+        if universal::extend_plan(&self.store, &mut entries, profile.zone == "0", hal).is_err() {
+            return false;
+        }
+        balance::begin(&self.store, &mut self.profile, entries, |e| {
+            universal::apply(&self.store, e)
+        })
+    }
+    fn queue(&mut self, profile: bool, power: bool) {
+        if profile && !self.profile.is_empty() && self.thermal == Job::Done {
+            self.thermal = Job::Pending;
+        }
+        if power && !self.charge.pending.is_empty() && self.power == Job::Done {
+            self.power = Job::Pending;
+        }
+    }
 }
 
-fn restore_backup() -> bool {
-    let failures_before = operation_failure_count();
-    let Ok(text) = fs::read_to_string(CHARGE_BACKUP) else {
-        log("ERROR", "fast charge: backup file is missing, cannot restore");
+fn report(state: &str) -> bool {
+    if let Err(e) = fs::write(STATE_FILE, state) {
+        log("ERROR", &format!("cannot publish {state}: {e}"));
         return false;
-    };
-    let mut restored = true;
-    for line in text.lines() {
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        if let Some((node, val)) = line.split_once('|') {
-            let path = Path::new(node);
-            set_mode(path, 0o666);
-            if let Err(error) = fs::write(path, val) {
-                log(
-                    "ERROR",
-                    &format!("fast charge: restore {} failed: {}", path.display(), error),
-                );
-                restored = false;
-            }
-            set_mode(path, 0o664);
-        }
     }
-    restored = restored && operation_failure_count() == failures_before;
-    if restored {
-        if fs::remove_file(CHARGE_BACKUP).is_ok() {
-            log("INFO", "fast charge: backup file removed");
-        }
-    } else {
-        log("ERROR", "fast charge: backup retained for retry");
-    }
-    restored
-}
-
-fn fast_charge_on(limit_charge: &[PathBuf]) -> bool {
-    log("INFO", "fast charge: enabling");
-    let failures_before = operation_failure_count();
-    let current = power_supply_patterns(&[
-        "constant_charge_current_max",
-        "input_current_limit",
-        "current_max",
-    ]);
-    let voltage = power_supply_patterns(&["input_voltage_limit", "voltage_max"]);
-    let siop = power_supply_patterns(&["siop_level"]);
-    let temperature = power_supply_patterns(&["temp_warm", "temp_hot"]);
-    log(
-        "INFO",
-        &format!(
-            "fast charge: nodes current={} voltage={} siop={} temperature={}",
-            current.len(),
-            voltage.len(),
-            siop.len(),
-            temperature.len()
-        ),
-    );
-    if let Err(error) = fs::write(CHARGE_BACKUP, []) {
+    update_description();
+    if state == "RestoreFailed" {
         log(
             "ERROR",
-            &format!("fast charge: cannot create backup {}: {}", CHARGE_BACKUP, error),
+            "Recovery incomplete. New profiles and Fast Charge are paused.",
         );
-        return false;
     }
-    let backed_up = apply_and_backup(Path::new(CHARGE_BACKUP), "5750000", &current)
-        && apply_and_backup(Path::new(CHARGE_BACKUP), "12500000", &voltage)
-        && apply_and_backup(Path::new(CHARGE_BACKUP), "100", &siop)
-        && apply_and_backup(Path::new(CHARGE_BACKUP), "570", &temperature)
-        && apply_and_backup(Path::new(CHARGE_BACKUP), "0", limit_charge)
-        && operation_failure_count() == failures_before;
-    if !backed_up {
-        log("ERROR", "fast charge: backup failed, restoring partial changes");
-        let _ = restore_backup();
-        return false;
-    }
-    if !universal::fast_charge_scan("1") {
-        log("ERROR", "fast charge: scanner enable failed, restoring partial changes");
-        let _ = universal::fast_charge_scan("0");
-        let _ = restore_backup();
-        return false;
-    }
-    log("SUCCESS", "fast charge: enabled");
     true
 }
 
-fn fast_charge_off() -> bool {
-    log("INFO", "fast charge: disabling, restoring backup");
-    if !universal::fast_charge_scan("0") {
-        log("ERROR", "fast charge: scanner disable failed, keeping backup for retry");
-        return false;
+fn open_store(daemon: bool) -> io::Result<Store> {
+    let device = run_out("getprop", &["ro.product.device"]);
+    let rom = run_out("getprop", &["ro.build.fingerprint"]);
+    let kernel = read_trim("/proc/sys/kernel/osrelease");
+    if device.trim().is_empty() || rom.trim().is_empty() || kernel.is_empty() {
+        return Err(invalid());
     }
-    if !restore_backup() {
-        log("ERROR", "fast charge: restore incomplete, keeping fast charge nodes unchanged");
-        return false;
-    }
-    log("SUCCESS", "fast charge: disabled");
-    true
+    let identity = format!("{}|{}|{}", device.trim(), rom.trim(), kernel);
+    Store::open(
+        &Path::new(MODPATH).join(".recovery"),
+        &identity,
+        &read_trim("/proc/sys/kernel/random/boot_id"),
+        daemon,
+    )
 }
 
-fn charge_control_limit_nodes() -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    collect_files("/sys/devices", &|p: &Path| {
-        p.file_name().map(|n| n == "charge_control_limit").unwrap_or(false)
-    }, &mut out);
-    out
+fn exit_code(success: bool) -> i32 {
+    i32::from(!success)
 }
 
-pub fn run_daemon() {
-    set_tag("service");
-    let mypid = std::process::id().to_string();
-
-    if is_file(PIDFILE) {
-        let old = read_trim(PIDFILE);
-        if !old.is_empty() && old != mypid && is_alive(&old) {
-            if is_lickt_process(&old) {
-                log("INFO", &format!("daemon: killing old instance (PID {})", old));
-                run("kill", &["-9", &old]);
-            } else {
-                log(
-                    "WARNING",
-                    &format!("daemon: stale PID {} belongs to another process, not killing", old),
-                );
-            }
+pub fn run_command(command: &str, args: &[String]) -> i32 {
+    let daemon = command == "daemon";
+    set_tag(if daemon { "service" } else { command });
+    if daemon {
+        while run_out("getprop", &["sys.boot_completed"]).trim() != "1" {
+            sleep(7);
         }
     }
-    write_file(PIDFILE, format!("{}\n", mypid));
-
-    while run_out("getprop", &["sys.boot_completed"]).trim() != "1" {
-        log("INFO", "daemon: waiting for boot completion");
-        sleep(7);
+    let old = read_trim(PIDFILE);
+    if old != std::process::id().to_string() && is_lickt_process(&old) && is_alive(&old) {
+        log("ERROR", "LickT is already running");
+        return 1;
     }
-    log("SUCCESS", "Boot completed detected");
-
-    let mut mode = {
-        let m = conf_get("MODE");
-        if m.is_empty() {
-            log("INFO", "daemon: MODE not set in thermal.conf, default 'auto'");
-            "auto".to_string()
-        } else {
-            m
+    let store = match open_store(daemon) {
+        Ok(s) => s,
+        Err(e) => {
+            log("ERROR", &format!("Cannot open recovery data: {e}"));
+            if e.kind() != io::ErrorKind::WouldBlock {
+                report("RestoreFailed");
+            }
+            return 1;
         }
     };
-    let hal = conf_get("HAL");
-    let mut charge = conf_get("Charge");
-    log(
-        "INFO",
-        &format!(
-            "daemon: initial config MODE='{}' HAL='{}' Charge='{}'",
-            mode, hal, charge
-        ),
-    );
-
-    log("INFO", &format!("daemon: started (PID {})", mypid));
-
-    if conf_get("DISABLE_PANIC") == "1" {
-        log("INFO", "daemon: DISABLE_PANIC=1, running panic scan");
-        universal::panic_scan();
-    } else {
-        log("INFO", "daemon: DISABLE_PANIC != 1, skip panic scan");
+    if daemon {
+        write_file(PIDFILE, std::process::id().to_string());
     }
-
-    let limit_charge = charge_control_limit_nodes();
-    log(
-        "INFO",
-        &format!(
-            "daemon: {} charge_control_limit node(s) found",
-            limit_charge.len()
-        ),
-    );
-
-    let caps = chip::detect();
-    log("INFO", &format!("daemon: using chip {}", caps.describe()));
-
-    log("INFO", "daemon: restoring thermal state before monitoring apps");
-    let mut startup_restored = false;
+    let mut r = Recovery::new(store);
+    if let Err(e) = r.prepare(daemon) {
+        log("ERROR", &e.to_string());
+        r.blocked = true;
+    }
     for attempt in 1..=MAX_STARTUP_RESTORE_ATTEMPTS {
-        let restored = balance::run(&caps);
-        if restored {
-            startup_restored = true;
+        let done = r.retry(Instant::now());
+        if r.next.is_none() || !startup_restore_should_retry(done, attempt) {
             break;
         }
-        log(
-            "ERROR",
-            &format!(
-                "daemon: startup thermal restore failed (attempt {}/{})",
-                attempt, MAX_STARTUP_RESTORE_ATTEMPTS
-            ),
-        );
-        if startup_restore_should_retry(restored, attempt) {
-            set_tag("service");
-            sleep(5);
+        sleep(5);
+    }
+    if !r.ready() {
+        report("RestoreFailed");
+        if !daemon || r.next.is_none() {
+            return 1;
         }
     }
-    if !startup_restored {
-        log(
-            "WARNING",
-            "daemon: startup restore did not fully succeed; continuing to monitoring",
-        );
+    if daemon {
+        if r.ready() && !report(r.state(false)) {
+            return 1;
+        }
+        if r.ready() && conf_get("DISABLE_PANIC") == "1" {
+            universal::panic_scan();
+        }
+        if r.ready() {
+            sleep(10);
+        }
+        monitor(r);
+        return 1;
     }
-    write_file(STATE_FILE, "NotHorny\n");
-    update_description();
-    set_tag("service");
+    if command == "balance" {
+        return exit_code(report(r.state(false)));
+    }
+    let policy = args.get(2).map(String::as_str).unwrap_or_default();
+    let zone = args
+        .get(3)
+        .map(String::as_str)
+        .filter(|v| !v.is_empty())
+        .unwrap_or("0");
+    let profile = Profile::new(
+        "CLI",
+        if command == "aggressive" { "1" } else { "0" },
+        policy,
+        zone,
+        &conf_get("AggHal"),
+    );
+    if r.apply(&profile) && report("Horny") {
+        return 0;
+    }
+    r.queue(true, false);
+    r.retry(Instant::now());
+    report(r.state(false));
+    1
+}
 
-    log("INFO", "daemon: initial sleep 10");
-    sleep(10);
-
-    let mut thermal_disabled = false;
+fn monitor(mut r: Recovery) {
     let mut current_profile: Option<Profile> = None;
-    let mut grace_until: Option<Instant> = None;
-    static FAST_CHARGE_STATE: std::sync::atomic::AtomicBool =
-        std::sync::atomic::AtomicBool::new(false);
-    static FAST_CHARGE_RECOVERY: std::sync::atomic::AtomicBool =
-        std::sync::atomic::AtomicBool::new(false);
-
-    if is_file(CHARGE_BACKUP) {
-        log("WARNING", "daemon: found fast charge backup from a previous run, restoring it");
-        if fast_charge_off() {
-            FAST_CHARGE_STATE.store(false, std::sync::atomic::Ordering::Relaxed);
-        } else {
-            FAST_CHARGE_STATE.store(true, std::sync::atomic::Ordering::Relaxed);
-            FAST_CHARGE_RECOVERY.store(true, std::sync::atomic::Ordering::Relaxed);
-        }
-    }
-
-    set_tag("service");
+    let mut grace_until = None;
     let mut last_monitor_summary = String::new();
-
+    let mut attempted_charge = false;
+    let mut rejected: Option<Profile> = None;
+    let mut last_state = r.state(false);
     loop {
-        let current_loop_state = read_trim(STATE_FILE);
-
-        mode = {
+        if !r.ready() {
+            r.queue(true, true);
+            current_profile = None;
+            grace_until = None;
+            if !r.retry(Instant::now()) {
+                if r.next.is_none() {
+                    return;
+                }
+                sleep(5);
+                continue;
+            }
+            last_state = r.state(false);
+            if !report(last_state) {
+                return;
+            }
+        }
+        let thermal_disabled = current_profile.is_some();
+        let current_loop_state = r.state(thermal_disabled);
+        let mode = {
             let m = conf_get("MODE");
-            if m.is_empty() { "auto".to_string() } else { m }
+            if m.is_empty() {
+                "auto".to_string()
+            } else {
+                m
+            }
         };
         let hal = conf_get("HAL");
-        charge = conf_get("Charge");
+        let mut charge = conf_get("Charge");
         if charge.is_empty() {
             charge = "0".to_string();
         }
@@ -1054,8 +1220,16 @@ pub fn run_daemon() {
         let global_agghal = conf_get("AggHal");
         let use_hal = hal.clone();
         let use_policy = global_policy.clone();
-        let use_zone = if global_zone.is_empty() { "1".to_string() } else { global_zone };
-        let use_agghal = if global_agghal.is_empty() { "0".to_string() } else { global_agghal };
+        let use_zone = if global_zone.is_empty() {
+            "1".to_string()
+        } else {
+            global_zone
+        };
+        let use_agghal = if global_agghal.is_empty() {
+            "0".to_string()
+        } else {
+            global_agghal
+        };
         let current_config = format!(
             "MODE='{}' HAL='{}' Charge='{}' policy='{}' zone='{}' agghal='{}'",
             mode, use_hal, charge, use_policy, use_zone, use_agghal
@@ -1080,7 +1254,10 @@ pub fn run_daemon() {
             grace_until = None;
         } else if mode == "auto" && thermal_disabled {
             if screen_off_or_locked() {
-                log("INFO", "grace: screen is off or locked, restoring immediately");
+                log(
+                    "INFO",
+                    "grace: screen is off or locked, restoring immediately",
+                );
                 grace_until = None;
                 target_profile = None;
             } else {
@@ -1119,10 +1296,22 @@ pub fn run_daemon() {
             "target_horny={} active_package='{}' hal='{}' policy='{}' zone='{}' agghal='{}'",
             target_horny,
             active_package,
-            target_profile.as_ref().map(|profile| profile.hal.as_str()).unwrap_or(&use_hal),
-            target_profile.as_ref().map(|profile| profile.policy.as_str()).unwrap_or(&use_policy),
-            target_profile.as_ref().map(|profile| profile.zone.as_str()).unwrap_or(&use_zone),
-            target_profile.as_ref().map(|profile| profile.agghal.as_str()).unwrap_or(&use_agghal)
+            target_profile
+                .as_ref()
+                .map(|profile| profile.hal.as_str())
+                .unwrap_or(&use_hal),
+            target_profile
+                .as_ref()
+                .map(|profile| profile.policy.as_str())
+                .unwrap_or(&use_policy),
+            target_profile
+                .as_ref()
+                .map(|profile| profile.zone.as_str())
+                .unwrap_or(&use_zone),
+            target_profile
+                .as_ref()
+                .map(|profile| profile.agghal.as_str())
+                .unwrap_or(&use_agghal)
         );
         let monitor_summary = format!(
             "monitor: state='{}' {} battery='{}'; {}",
@@ -1134,102 +1323,78 @@ pub fn run_daemon() {
         }
 
         let charging = charge == "1" && battery_status == "Charging";
-        let was_charging = FAST_CHARGE_STATE.load(std::sync::atomic::Ordering::Relaxed);
-        let recovery_pending = FAST_CHARGE_RECOVERY.load(std::sync::atomic::Ordering::Relaxed);
-        match fast_charge_transition(
-            &mode,
-            charging,
-            was_charging,
-            recovery_pending,
-        ) {
-            FastChargeTransition::Enable => {
-                if fast_charge_on(&limit_charge) {
-                    notify(
-                        "Fast Charge",
-                        "⚡ Fast Charge Enabled: turn off temp for better current",
-                    );
-                    log("SUCCESS", "Fast Charge Enabled");
-                    FAST_CHARGE_STATE.store(true, std::sync::atomic::Ordering::Relaxed);
-                    FAST_CHARGE_RECOVERY.store(false, std::sync::atomic::Ordering::Relaxed);
-                } else if is_file(CHARGE_BACKUP) {
-                    FAST_CHARGE_STATE.store(true, std::sync::atomic::Ordering::Relaxed);
-                    FAST_CHARGE_RECOVERY.store(true, std::sync::atomic::Ordering::Relaxed);
-                } else {
-                    FAST_CHARGE_STATE.store(false, std::sync::atomic::Ordering::Relaxed);
-                }
-            }
-            FastChargeTransition::Disable => {
-                if fast_charge_off() {
-                    notify(
-                        "Fast Charge",
-                        "🔋 Fast Charge Disabled: Restoring normal thermal state.",
-                    );
-                    log("SUCCESS", "Fast Charge Disabled");
-                    FAST_CHARGE_STATE.store(false, std::sync::atomic::Ordering::Relaxed);
-                    FAST_CHARGE_RECOVERY.store(false, std::sync::atomic::Ordering::Relaxed);
-                } else {
-                    FAST_CHARGE_RECOVERY.store(true, std::sync::atomic::Ordering::Relaxed);
-                }
-            }
-            FastChargeTransition::None => {}
+        let active = !r.charge.pending.is_empty();
+        let charge_action =
+            fast_charge_transition(&mode, charging, active, active && !r.charge.connected());
+        if !charging || mode != "auto" {
+            attempted_charge = false;
         }
-
         let transition = transition_kind(
             current_profile.as_ref(),
             target_profile.as_ref(),
             thermal_disabled,
         );
-
-        if matches!(transition, Transition::RestoreToNormal | Transition::SwitchProfile) {
-            log("INFO", "transition: restoring current profile before changing target");
-            if !balance::run(&caps) {
-                log("ERROR", "transition: restore failed, retrying before applying target");
-                set_tag("service");
-                sleep(5);
-                continue;
+        let restore = matches!(
+            transition,
+            Transition::RestoreToNormal | Transition::SwitchProfile
+        );
+        let disable = charge_action == FastChargeTransition::Disable;
+        if restore || disable {
+            r.queue(restore, disable);
+            r.retry(Instant::now());
+            if restore {
+                current_profile = None;
+                grace_until = None;
             }
-            write_file(STATE_FILE, "NotHorny");
-            update_description();
-            set_tag("service");
-            if transition == Transition::RestoreToNormal {
-                notify("Thermal", "😴 Normal mode Apply");
+            if disable && r.power == Job::Done {
+                notify("Fast Charge", "Charging settings restored");
             }
-            thermal_disabled = false;
-            current_profile = None;
-            let _ = fs::remove_file(AGGHAL_STATE);
+            if transition == Transition::RestoreToNormal && r.ready() {
+                notify("Thermal", "Balance mode restored");
+            }
         }
-
-        if target_horny && matches!(transition, Transition::Apply | Transition::SwitchProfile) {
-            let profile = target_profile
-                .as_ref()
-                .expect("target_horny implies a target profile");
-            log(
-                "INFO",
-                &format!(
-                    "transition: applying '{}' hal={} policy={} zone={} agghal={}",
-                    profile.package, profile.hal, profile.policy, profile.zone, profile.agghal
-                ),
-            );
-            write_file(STATE_FILE, "Horny");
-            update_description();
-            universal::zone_policy(&profile.policy);
-            write_file(AGGHAL_STATE, format!("{}\n", profile.agghal));
-            if profile.hal == "1" {
-                aggressive::run(&caps, &profile.policy, &profile.zone);
-                set_tag("service");
-                notify("Thermal", &format!("🚀 Aggressive mode Apply for {}", profile.package));
-                log("SUCCESS", &format!("Aggressive mode applied for {}", profile.package));
+        if rejected != target_profile {
+            rejected = None;
+        }
+        if r.ready() && rejected.is_none() && current_profile.is_none() {
+            if let Some(profile) = target_profile {
+                if r.apply(&profile) {
+                    notify(
+                        "Thermal",
+                        if profile.hal == "1" {
+                            "Aggressive mode active"
+                        } else {
+                            "Amature mode active"
+                        },
+                    );
+                    current_profile = Some(profile);
+                } else {
+                    log("ERROR", "Profile could not be applied. Restoring changes.");
+                    rejected = Some(profile);
+                    r.queue(true, false);
+                    r.retry(Instant::now());
+                }
+            }
+        }
+        if r.ready() && charge_action == FastChargeTransition::Enable && !attempted_charge {
+            attempted_charge = true;
+            if r.charge.start(&r.store) {
+                notify("Fast Charge", "Fast Charge enabled");
             } else {
-                amature::run(&caps, &profile.policy, &profile.zone);
-                set_tag("service");
-                notify("Thermal", &format!("🤡 Amature mode Apply for {}", profile.package));
-                log("SUCCESS", &format!("Amature mode applied for {}", profile.package));
+                log("WARNING", "Fast Charge unavailable for this session");
+                r.queue(false, true);
+                r.retry(Instant::now());
             }
-            thermal_disabled = true;
-            current_profile = Some(profile.clone());
         }
-
-        update_description();
+        let state = r.state(current_profile.is_some());
+        if state != last_state {
+            if !report(state) {
+                r.queue(true, true);
+                r.retry(Instant::now());
+                return;
+            }
+            last_state = state;
+        }
         sleep(5);
     }
 }

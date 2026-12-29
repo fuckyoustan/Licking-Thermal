@@ -52,6 +52,7 @@
   "asPolicyDesc": "Reaksi sistem terhadap panas",
   "statusActive": "Aktif Bekerja ✨",
   "statusBalanced": "Mode Seimbang 😴",
+  "statusRestoreFailed": "Pemulihan gagal",
   "statusDisabled": "Mati ❌",
   "toastSaved": "Berhasil disimpan",
   "toastAppEnabled": "Diaktifkan untuk aplikasi ini",

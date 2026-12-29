@@ -489,6 +489,9 @@ async function updateBannerIndicators() {
     } else if (state.trim() === "NotHorny") {
       statusEl.innerText = currentTranslations.statusBalanced || "Balanced 😴";
       statusEl.style.color = "var(--m-on-surface)";
+    } else if (state.trim() === "RestoreFailed") {
+      statusEl.innerText = currentTranslations.statusRestoreFailed || "Restore failed";
+      statusEl.style.color = "var(--m-error)";
     } else {
       statusEl.innerText = currentTranslations.statusDisabled || "Disabled ❌";
       statusEl.style.color = "var(--m-error)";
@@ -668,7 +671,7 @@ async function updateThermalPoliciesUI() {
   const policyDd = dropdowns['policy-select'];
   if (!policyDd) return;
   try {
-    const curr = await exec("cat /sys/class/thermal/thermal_zone0/policy");
+    const curr = await exec("cat /data/adb/modules/LickingT/zpolicy 2>/dev/null || cat /sys/class/thermal/thermal_zone0/policy");
     policyDd.setOptions(globalPolicies.map(p => ({ value: p, label: p })));
     policyDd.setValue(curr.trim());
   } catch(e) {
@@ -1285,11 +1288,10 @@ async function init() {
   ]);
 
   dropdowns['policy-select'] = new MiuixDropdown('policy-select', async (value) => {
-    if(!value) return;
+    if (!value || !/^[a-zA-Z0-9_-]+$/.test(value)) return;
     try {
-      await exec(`for z in /sys/class/thermal/thermal_zone*; do chmod 644 "$z/policy"; echo "${value}" > "$z/policy"; done`);
-      await exec(`echo "${value}" > /data/adb/modules/LickingT/zpolicy`);
-      toast(currentTranslations.toastSaved || `Policy saved and updated`);
+      await exec(`printf '%s\\n' '${value}' > /data/adb/modules/LickingT/zpolicy`);
+      toast(currentTranslations.toastSaved || "Policy saved");
     } catch(err) {
       toast(`Failed: ${err.message}`);
     }

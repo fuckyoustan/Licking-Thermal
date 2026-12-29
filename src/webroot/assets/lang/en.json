@@ -52,6 +52,7 @@
   "asPolicyDesc": "System reaction to heat",
   "statusActive": "Working ✨",
   "statusBalanced": "Balanced 😴",
+  "statusRestoreFailed": "Restore failed",
   "statusDisabled": "Disabled ❌",
   "toastSaved": "Saved successfully",
   "toastAppEnabled": "Enabled for this app",

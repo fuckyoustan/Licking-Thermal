@@ -99,11 +99,7 @@ impl Entry {
                     || (p.starts_with("/sys/devices/") && p.contains(".mali/"))
             }
             Op::Node => field(&self.value) && crate::ops::known_node(p),
-            Op::Charge => {
-                field(&self.value)
-                    && field(&self.guard)
-                    && crate::charge::valid(self)
-            }
+            Op::Charge => field(&self.value) && field(&self.guard) && crate::charge::valid(self),
         }
     }
 }
@@ -137,7 +133,9 @@ impl Store {
         if !field(identity) || !field(boot) {
             return Err(invalid());
         }
-        let mut builder = fs::DirBuilder::new();
+        let builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        let mut builder = builder;
         #[cfg(unix)]
         builder.mode(0o700);
         if let Err(e) = builder.create(dir) {
@@ -234,6 +232,23 @@ impl Store {
             format!("{:016x}\n{}", checksum(&data), data).as_bytes(),
         )
     }
+    pub fn session(&self, kind: Kind) -> io::Result<Vec<Entry>> {
+        if kind == Kind::Baseline {
+            return Err(invalid());
+        }
+        let Some((boot, entries)) = self.load(kind)? else {
+            return Ok(Vec::new());
+        };
+        if boot == self.boot {
+            return Ok(entries);
+        }
+        fs::rename(
+            self.dir.join(kind.name()),
+            self.dir.join(format!("{}.expired", kind.name())),
+        )?;
+        self.sync()?;
+        Ok(Vec::new())
+    }
     pub fn load(&self, kind: Kind) -> io::Result<Option<(String, Vec<Entry>)>> {
         let file = self.dir.join(kind.name());
         match fs::symlink_metadata(&file) {
@@ -293,7 +308,13 @@ impl Store {
 pub mod tests {
     use super::*;
     pub fn dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("lt-{name}-{}", std::process::id()));
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "lt-{name}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
         let _ = fs::remove_dir_all(&dir);
         dir
     }

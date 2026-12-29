@@ -52,6 +52,7 @@
   "asPolicyDesc": "Reaksi sistem pas panas",
   "statusActive": "Lagi Mlaku ✨",
   "statusBalanced": "Santai 😴",
+  "statusRestoreFailed": "Gagal mulihake",
   "statusDisabled": "Mati ❌",
   "toastSaved": "Sukses disimpen",
   "toastAppEnabled": "Diuripke nggo aplikasi iki",
