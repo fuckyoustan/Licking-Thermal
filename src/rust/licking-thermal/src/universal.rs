@@ -3,6 +3,143 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use crate::util::*;
+use crate::recovery::{Entry,Op,Store,invalid};
+use std::io;
+
+#[derive(PartialEq)]
+enum Mount { Absent, Owned, Unknown }
+
+fn classify(e:&Entry,count:usize,id:&str)->Mount {
+    match count {
+        0 if id==e.value => Mount::Absent,
+        1 if id==e.applied => Mount::Owned,
+        _=>Mount::Unknown,
+    }
+}
+
+#[cfg(unix)]
+fn identity(path:&Path)->io::Result<String>{
+    use std::os::unix::fs::MetadataExt;
+    let meta=fs::metadata(path)?;
+    Ok(format!("{}:{}",meta.dev(),meta.ino()))
+}
+#[cfg(not(unix))]
+fn identity(_: &Path)->io::Result<String>{Err(invalid())}
+
+fn source(op:Op)->&'static str {if op==Op::Spoof {"spoof"} else {"hal"}}
+fn mount_state(store:&Store,e:&Entry)->Mount {
+    let Ok(namespace)=identity(Path::new("/proc/self/ns/mnt")) else{return Mount::Unknown};
+    if namespace!=e.guard {return Mount::Unknown;}
+    let Ok(table)=fs::read_to_string("/proc/self/mountinfo") else{return Mount::Unknown};
+    let count=table.lines().filter(|line|line.split_ascii_whitespace().nth(4)==Some(&e.path)).count();
+    let Ok(id)=identity(Path::new(&e.path)) else{return Mount::Unknown};
+    let state=classify(e,count,&id);
+    if state==Mount::Owned && identity(&store.dir.join(source(e.op))).ok()!=Some(id) {return Mount::Unknown;}
+    state
+}
+
+fn release(entries:&mut Vec<Entry>,mut state:impl FnMut(&Entry)->Mount,mut unmount:impl FnMut(&Entry)->bool)->bool {
+    let mut ok=true;
+    entries.retain(|e| {
+        if !matches!(e.op,Op::Spoof|Op::Hal){return true;}
+        let done=match state(e) {Mount::Absent=>true,Mount::Unknown=>false,Mount::Owned=>unmount(e)};
+        ok &= done;
+        !done
+    });ok
+}
+pub fn restore_mounts(store:&Store, entries:&mut Vec<Entry>)->bool {
+    release(entries,|e|mount_state(store,e),|e|run("umount",&[&e.path]) && mount_state(store,e)==Mount::Absent)
+}
+
+fn service_plan(names:&[String], running:impl Fn(&str)->bool)->Vec<Entry>{
+    names.iter().filter(|n|n.contains("therm") && running(n)).map(|n|Entry::new(Op::Service,n,"running",0,"stopped")).collect()
+}
+fn service_state(name:&str)->String{run_out("getprop",&[&format!("init.svc.{name}")]).trim().into()}
+fn control(name:&str,start:bool)->bool{
+    let (from,to,cmd)=if start {("stopped","running","ctl.start")} else {("running","stopped","ctl.stop")};
+    let before=service_state(name);
+    if start && before==to{return true;}
+    if before!=from || !run("setprop",&[cmd,name]){return false;}
+    for _ in 0..10 {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        if service_state(name)==to{return true;}
+    }false
+}
+fn restart(entries:&mut Vec<Entry>,mut start:impl FnMut(&str)->bool)->bool {
+    entries.retain(|e|e.op!=Op::Service || !start(&e.path));
+    !entries.iter().any(|e|e.op==Op::Service)
+}
+pub fn restore_services(entries:&mut Vec<Entry>)->bool{restart(entries,|name|control(name,true))}
+
+pub fn extend_plan(store:&Store,entries:&mut Vec<Entry>,spoof:bool,hal:bool)->io::Result<()> {
+    for op in [Op::Spoof,Op::Hal] {
+        if !(if op==Op::Spoof {spoof} else {hal}){continue;}
+        let paths:Vec<PathBuf>=if op==Op::Spoof {store.baseline.iter().filter(|e|e.path.starts_with("/sys/devices/virtual/thermal/thermal_zone") && e.path.ends_with("/temp")).map(|e|PathBuf::from(&e.path)).collect()} else {thermal_libs()};
+        if paths.is_empty(){return Err(invalid());}
+        let namespace=identity(Path::new("/proc/self/ns/mnt"))?;
+        let file=store.dir.join(source(op));
+        let data=if op==Op::Spoof {"30000\n"}else{"\n"};
+        if !file.try_exists()? {store.publish(source(op),data.as_bytes())?;}
+        if !fs::symlink_metadata(&file)?.is_file() || fs::read_to_string(&file)?!=data{return Err(invalid());}
+        let src=identity(&file)?;
+        for p in paths {
+            let mut e=Entry::new(op,p.to_str().ok_or_else(invalid)?,&identity(&p)?,0,&src);
+            e.guard=namespace.clone();
+            if mount_state(store,&e)!=Mount::Absent{return Err(invalid());}
+            entries.push(e);
+        }
+    }
+    if hal {entries.extend(service_plan(thermal_services(),|name|service_state(name)=="running"));}
+    Ok(())
+}
+pub fn apply(store:&Store,e:&Entry)->bool {
+    match e.op {
+        Op::Spoof|Op::Hal=>mount_state(store,e)==Mount::Absent && run("mount",&["--bind",&store.dir.join(source(e.op)).to_string_lossy(),&e.path]) && mount_state(store,e)==Mount::Owned,
+        Op::Service=>control(&e.path,false),
+        Op::Node|Op::Mode=>crate::balance::apply_node(e),
+        Op::Charge=>false,
+    }
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+    fn entry(path:&str)->Entry { Entry::new(Op::Spoof,path,"orig",0,"source") }
+    #[test]
+    fn partial_mount(){
+        let mut pending=vec![entry("A"),entry("B")];
+        let mut mounted=Vec::new();
+        let applied=pending.iter().all(|e|if e.path=="A" {mounted.push(e.path.clone());true} else {false});
+        assert!(!applied);
+        let mut unmounted=Vec::new();
+        assert!(release(&mut pending,|e|if mounted.contains(&e.path){Mount::Owned}else{Mount::Absent},|e|{unmounted.push(e.path.clone());true}));
+        assert_eq!(unmounted,["A"]);assert!(pending.is_empty());
+    }
+    #[test]
+    fn foreign_mount(){
+        let mut pending=vec![entry("A")];
+        for (count,id) in [(1,"foreign"),(2,"source"),(0,"source")] {
+            assert!(!release(&mut pending,|e|classify(e,count,id),|_|panic!()));
+            assert_eq!(pending.len(),1);
+        }
+    }
+    #[test]
+    fn failed_spoof_release(){
+        let mut pending=vec![entry("A")];
+        assert!(!release(&mut pending,|e|classify(e,1,"source"),|_|false));
+        assert_eq!(pending.len(),1);
+        assert!(release(&mut pending,|e|classify(e,0,"orig"),|_|panic!()));
+    }
+    #[test]
+    fn services_only_if_previously_running(){
+        let mut entries=service_plan(&["thermal.a".into(),"thermal.b".into()],|name|name=="thermal.a");
+        let mut restarted=Vec::new();
+        assert!(!restart(&mut entries,|name|{restarted.push(name.to_string());false}));
+        assert_eq!(restarted,["thermal.a"]);
+        assert!(restart(&mut entries,|_|true));
+        assert!(entries.is_empty());
+    }
+}
 
 const VIRTUAL_THERMAL: &str = "/sys/devices/virtual/thermal";
 const HAL_MOUNT_MARKER: &str = "/data/adb/modules/LickingT/HalMountFallback";
@@ -372,7 +509,7 @@ fn thermal_libs() -> Vec<PathBuf> {
                     .unwrap_or_default()
             };
             let mut files = Vec::new();
-            for root in ["/system/lib", "/system/lib64", "/vendor"] {
+            for root in ["/system/lib", "/system/lib64", "/vendor/lib", "/vendor/lib64", "/vendor/bin"] {
                 collect_files(root, &predicate, &mut files);
             }
             dedupe(files)
