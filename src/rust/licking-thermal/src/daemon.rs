@@ -960,6 +960,7 @@ enum Job {
 }
 
 struct Recovery {
+    persistent: Option<crate::persistent::Persistent>,
     store: Store,
     profile: Vec<Entry>,
     profile_dirty: bool,
@@ -994,8 +995,13 @@ impl Recovery {
         let mut charge = Charge::default();
         let thermal = load_session(&store, Kind::Profile, &mut profile);
         let power = load_session(&store, Kind::Charge, &mut charge.pending);
-        let blocked = store.baseline_blocked;
+        let persistent = store
+            .persistent()
+            .map(crate::persistent::Persistent::load)
+            .ok();
+        let blocked = store.baseline_blocked || persistent.is_none();
         Self {
+            persistent,
             store,
             profile,
             profile_dirty: false,
@@ -1058,7 +1064,10 @@ impl Recovery {
     }
 
     fn ready(&self) -> bool {
-        !self.blocked && self.thermal == Job::Done && self.power == Job::Done
+        !self.blocked
+            && self.thermal == Job::Done
+            && self.power == Job::Done
+            && self.persistent.as_ref().is_some_and(|p| p.ready())
     }
     fn state(&self, active: bool) -> &'static str {
         if !self.ready() {
@@ -1117,7 +1126,13 @@ impl Recovery {
         if self.power == Job::Pending {
             self.power = power(self);
         }
-        if self.thermal == Job::Pending || self.power == Job::Pending {
+        if let Some(p) = self.persistent.as_mut() {
+            p.restore();
+        }
+        if self.thermal == Job::Pending
+            || self.power == Job::Pending
+            || self.persistent.as_ref().is_some_and(|p| p.retryable())
+        {
             self.failures = self.failures.saturating_add(1);
             let delay = if self.failures < MAX_STARTUP_RESTORE_ATTEMPTS {
                 5
@@ -1140,16 +1155,26 @@ impl Recovery {
         if universal::extend_plan(&self.store, &mut entries, profile.zone == "0", hal).is_err() {
             return false;
         }
-        balance::run_batch(
+        let applied = balance::run_batch(
             &self.store,
             Kind::Profile,
             &mut self.profile,
             entries,
             |e| universal::apply(&self.store, e),
             |e| universal::undo(&self.store, e),
-        )
+        );
+        if !applied && !self.profile.is_empty() {
+            return false;
+        }
+        let joyose = self.persistent.as_mut().is_some_and(|p| p.joyose());
+        self.ready() && (applied || joyose)
     }
     fn queue(&mut self, profile: bool, power: bool) {
+        if profile {
+            if let Some(p) = self.persistent.as_mut() {
+                p.queue(false);
+            }
+        }
         if profile && !self.profile.is_empty() && self.thermal == Job::Done {
             self.thermal = Job::Pending;
         }
@@ -1221,9 +1246,10 @@ pub fn run_command(command: &str, args: &[String]) -> i32 {
         write_file(PIDFILE, std::process::id().to_string());
     }
     let mut r = Recovery::new(store);
-    if let Err(e) = r.prepare(daemon) {
-        log("ERROR", &e.to_string());
-        r.blocked = true;
+    if command == "balance" || command == "uninstall" {
+        if let Some(p) = r.persistent.as_mut() {
+            p.queue(true);
+        }
     }
     for attempt in 1..=MAX_STARTUP_RESTORE_ATTEMPTS {
         let done = r.retry(Instant::now());
@@ -1231,6 +1257,15 @@ pub fn run_command(command: &str, args: &[String]) -> i32 {
             break;
         }
         sleep(5);
+    }
+    if command == "uninstall" {
+        return exit_code(r.persistent.as_ref().is_some_and(|p| p.ready()));
+    }
+    if r.ready() {
+        if let Err(e) = r.prepare(daemon) {
+            log("ERROR", &e.to_string());
+            r.blocked = true;
+        }
     }
     if !r.ready() {
         report("RestoreFailed");

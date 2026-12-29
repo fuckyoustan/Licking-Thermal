@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
+    Vendor,
+    Joyose,
     Baseline,
     Supplement,
     Profile,
@@ -15,6 +17,8 @@ pub enum Kind {
 impl Kind {
     fn name(self) -> &'static str {
         match self {
+            Self::Vendor => "vendor",
+            Self::Joyose => "joyose",
             Self::Baseline => "baseline",
             Self::Supplement => "supplement",
             Self::Profile => "profile",
@@ -25,6 +29,8 @@ impl Kind {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Op {
+    Vendor,
+    Joyose,
     Report,
     Command,
     Node,
@@ -80,10 +86,24 @@ impl Entry {
         {
             return false;
         }
-        if (kind == Kind::Charge) != (self.op == Op::Charge) {
+        if (kind == Kind::Charge) != (self.op == Op::Charge)
+            || (kind == Kind::Vendor) != (self.op == Op::Vendor)
+            || (kind == Kind::Joyose) != (self.op == Op::Joyose)
+        {
             return false;
         }
         match self.op {
+            Op::Vendor => {
+                crate::persistent::FILES.contains(&p)
+                    && field(&self.value)
+                    && self.applied == "hidden"
+            }
+            Op::Joyose => {
+                p == crate::persistent::PACKAGE
+                    && self.value == "installed"
+                    && self.applied == "absent"
+                    && field(&self.guard)
+            }
             Op::Report => {
                 matches!(kind, Kind::Baseline | Kind::Supplement) && crate::mtk::valid(self)
             }
@@ -145,6 +165,14 @@ pub struct Store {
 }
 
 impl Store {
+    pub fn persistent(&self) -> io::Result<Self> {
+        let dir = if self.dir == Path::new(crate::util::MODPATH).join(".recovery") {
+            PathBuf::from("/data/adb/LickingT-recovery")
+        } else {
+            self.dir.join("persistent")
+        };
+        Self::open_for_recovery(&dir, &self.identity, &self.boot, true)
+    }
     #[cfg(test)]
     pub fn open(dir: &Path, identity: &str, boot: &str, create: bool) -> io::Result<Self> {
         let store = Self::open_for_recovery(dir, identity, boot, create)?;
@@ -383,6 +411,8 @@ impl Store {
                 return Err(invalid());
             };
             let op = match *op {
+                "Vendor" => Op::Vendor,
+                "Joyose" => Op::Joyose,
                 "Node" => Op::Node,
                 "Report" => Op::Report,
                 "Command" => Op::Command,

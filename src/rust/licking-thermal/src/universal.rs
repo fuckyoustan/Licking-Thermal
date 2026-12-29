@@ -341,7 +341,7 @@ pub fn apply(store: &Store, e: &Entry) -> bool {
         Op::Service => control(e, false),
         Op::Override => set_override(e, false),
         Op::Node | Op::Mode | Op::Command => crate::balance::apply_node(e),
-        Op::Charge | Op::Report => false,
+        Op::Charge | Op::Report | Op::Vendor | Op::Joyose => false,
     }
 }
 
