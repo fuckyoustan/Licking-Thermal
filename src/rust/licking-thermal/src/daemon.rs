@@ -1043,10 +1043,16 @@ impl Recovery {
         }
         self.check_legacy(Path::new(MODPATH))?;
         if daemon && self.ready() {
-            let fresh=self.store.baseline.is_empty();
+            let fresh = self.store.baseline.is_empty();
             self.store
                 .initialize(|| crate::ops::discover(&chip::detect()))?;
-            self.store.supplement(||if fresh{vec![]}else{crate::ops::discover(&chip::detect())})?;
+            self.store.supplement(|| {
+                if fresh {
+                    vec![]
+                } else {
+                    crate::ops::discover(&chip::detect())
+                }
+            })?;
         }
         Ok(())
     }
@@ -1133,9 +1139,14 @@ impl Recovery {
         if universal::extend_plan(&self.store, &mut entries, profile.zone == "0", hal).is_err() {
             return false;
         }
-        balance::run_batch(&self.store,Kind::Profile, &mut self.profile, entries, |e| {
-            universal::apply(&self.store, e)
-        },|e|universal::undo(&self.store,e))
+        balance::run_batch(
+            &self.store,
+            Kind::Profile,
+            &mut self.profile,
+            entries,
+            |e| universal::apply(&self.store, e),
+            |e| universal::undo(&self.store, e),
+        )
     }
     fn queue(&mut self, profile: bool, power: bool) {
         if profile && !self.profile.is_empty() && self.thermal == Job::Done {

@@ -11,16 +11,21 @@ trait Nodes {
     fn write(&mut self, path: &str, value: &str) -> bool;
 }
 #[cfg(test)]
-fn begin(store:&Store,pending:&mut Vec<Entry>,entries:Vec<Entry>,apply:impl FnMut(&Entry)->bool)->bool {
-    run_batch(store,Kind::Profile,pending,entries,apply,|_|false)
+fn begin(
+    store: &Store,
+    pending: &mut Vec<Entry>,
+    entries: Vec<Entry>,
+    apply: impl FnMut(&Entry) -> bool,
+) -> bool {
+    run_batch(store, Kind::Profile, pending, entries, apply, |_| false)
 }
 pub fn run_batch(
     store: &Store,
-    kind:Kind,
+    kind: Kind,
     pending: &mut Vec<Entry>,
     entries: Vec<Entry>,
     mut apply: impl FnMut(&Entry) -> bool,
-    mut undo: impl FnMut(&Entry)->bool,
+    mut undo: impl FnMut(&Entry) -> bool,
 ) -> bool {
     if !pending.is_empty() || entries.is_empty() {
         return false;
@@ -28,9 +33,18 @@ pub fn run_batch(
     let Ok(mut journal) = store.batch(kind, &entries) else {
         return false;
     };
+    let mut skipped_group = None;
     for entry in entries {
+        if skipped_group.as_ref() == Some(&entry.path) {
+            if journal.write_all(b"s").is_err() {
+                return false;
+            }
+            continue;
+        }
         if entry.op == Op::Service && crate::universal::service_state(&entry.path) != "running" {
-            if journal.write_all(b"s").is_err(){return false;}
+            if journal.write_all(b"s").is_err() {
+                return false;
+            }
             continue;
         }
         if journal.write_all(b"+").is_err() {
@@ -38,12 +52,26 @@ pub fn run_batch(
         }
         let ok = apply(&entry);
         if !ok && undo(&entry) {
-            if journal.write_all(b"-").is_err(){pending.push(entry);return false;}
-            log("WARNING",&format!("Skipped restored target {}",entry.path));
+            if journal.write_all(b"-").is_err() {
+                pending.push(entry);
+                return false;
+            }
+            if entry.op == Op::Command {
+                while let Some(last) = pending.last().filter(|e| e.path == entry.path) {
+                    if !undo(last) || journal.write_all(b"-").is_err() {
+                        return false;
+                    }
+                    pending.pop();
+                }
+                skipped_group = Some(entry.path.clone());
+            }
+            warn_once(&entry.path, "write failed, original state restored");
             continue;
         }
         pending.push(entry);
-        if !ok {return false;}
+        if !ok {
+            return false;
+        }
     }
     !pending.is_empty()
 }
@@ -79,6 +107,14 @@ impl Nodes for System {
     }
 }
 
+fn current(io: &impl Nodes, e: &Entry) -> String {
+    let raw = io.read(&e.path);
+    if e.op == Op::Command {
+        crate::mtk::current(e, &raw).unwrap_or_default()
+    } else {
+        raw
+    }
+}
 fn update(io: &mut impl Nodes, e: &Entry, restore: bool) -> bool {
     if !io.matches(e) {
         return false;
@@ -95,17 +131,17 @@ fn update(io: &mut impl Nodes, e: &Entry, restore: bool) -> bool {
     };
     let mut ok = true;
     if e.op != Op::Mode {
-        let current = io.read(path);
-        if current != *value {
-            if !restore && current != e.value {
+        let prior = current(io, e);
+        if prior != *value {
+            if !restore && prior != e.value {
                 return false;
             }
-            if restore && current != e.applied {
+            if restore && prior != e.applied {
                 return false;
             }
             let writable = mode & 0o200 != 0 || io.chmod(path, mode | 0o200);
             let written = writable && io.matches(e) && io.write(path, value);
-            ok = written && io.read(path) == *value;
+            ok = written && current(io, e) == *value;
             if written && !ok && !restore && io.matches(e) {
                 // A driver can accept a value but apply a different limit.
                 io.write(path, &e.value);
@@ -129,7 +165,7 @@ pub fn restore_node(e: &Entry) -> bool {
 fn restore_with(entries: &mut Vec<Entry>, io: &mut impl Nodes) -> bool {
     let mut ok = true;
     entries.retain(|e| {
-        if !matches!(e.op, Op::Node | Op::Mode) {
+        if !matches!(e.op, Op::Node | Op::Mode | Op::Command) {
             return true;
         }
         let done = update(io, e, true);
@@ -147,19 +183,36 @@ mod node_tests {
     use super::*;
     use crate::recovery::tests::sample;
     #[test]
-    fn skip_recovered_and_rollback_failed_blocks(){
-        for recovered in [true,false] {
-            let root=crate::recovery::tests::dir("batch");
-            let mut s=Store::open(&root,"id","a",true).unwrap();
-            s.initialize(||vec![sample()]).unwrap();
-            let good=Entry::new(Op::Node,"/proc/ppm/enabled","1",0o644,"0");
-            let mut pending=vec![];
-            let mut tried=0;
-            let ok=run_batch(&s,Kind::Profile,&mut pending,vec![sample(),good.clone()],|e|{tried+=1;e==&good},|_|recovered);
-            assert_eq!(ok,recovered);
-            assert_eq!(tried,if recovered {2}else{1});
-            assert_eq!(pending,if recovered{vec![good]}else{vec![sample()]});
-            assert_eq!(s.session(Kind::Profile).unwrap(),pending);
+    fn skip_recovered_and_rollback_failed_blocks() {
+        for recovered in [true, false] {
+            let root = crate::recovery::tests::dir("batch");
+            let mut s = Store::open(&root, "id", "a", true).unwrap();
+            s.initialize(|| vec![sample()]).unwrap();
+            let good = Entry::new(Op::Node, "/proc/ppm/enabled", "1", 0o644, "0");
+            let mut pending = vec![];
+            let mut tried = 0;
+            let ok = run_batch(
+                &s,
+                Kind::Profile,
+                &mut pending,
+                vec![sample(), good.clone()],
+                |e| {
+                    tried += 1;
+                    e == &good
+                },
+                |_| recovered,
+            );
+            assert_eq!(ok, recovered);
+            assert_eq!(tried, if recovered { 2 } else { 1 });
+            assert_eq!(
+                pending,
+                if recovered {
+                    vec![good]
+                } else {
+                    vec![sample()]
+                }
+            );
+            assert_eq!(s.session(Kind::Profile).unwrap(), pending);
         }
     }
     #[test]

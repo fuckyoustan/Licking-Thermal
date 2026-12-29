@@ -25,6 +25,8 @@ impl Kind {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Op {
+    Report,
+    Command,
     Node,
     Mode,
     Spoof,
@@ -44,6 +46,16 @@ pub struct Entry {
 }
 
 impl Entry {
+    fn key(&self) -> (&str, &str) {
+        (
+            &self.path,
+            if self.op == Op::Command {
+                self.value.split_whitespace().next().unwrap_or_default()
+            } else {
+                ""
+            },
+        )
+    }
     pub fn new(op: Op, path: &str, value: &str, mode: u32, applied: &str) -> Self {
         Self {
             op,
@@ -71,6 +83,10 @@ impl Entry {
             return false;
         }
         match self.op {
+            Op::Report => {
+                matches!(kind, Kind::Baseline | Kind::Supplement) && crate::mtk::valid(self)
+            }
+            Op::Command => kind == Kind::Profile && crate::mtk::valid(self),
             Op::Service => {
                 kind == Kind::Profile
                     && (p.contains("therm") || p.starts_with("miui.mqsas"))
@@ -179,7 +195,7 @@ impl Store {
             _lock: lock,
             baseline: Vec::new(),
             baseline_blocked: false,
-            supplemented:false,
+            supplemented: false,
         };
         match store.load(Kind::Baseline) {
             Ok(Some((_, entries))) => store.baseline = entries,
@@ -192,26 +208,35 @@ impl Store {
         }
         match store.load(Kind::Supplement) {
             Ok(Some((_, entries))) if !store.baseline.is_empty() => {
-                let paths: HashSet<_>=store.baseline.iter().map(|e|&e.path).collect();
-                if entries.iter().any(|e|paths.contains(&e.path)){store.baseline_blocked=true;}
+                let paths: HashSet<_> = store.baseline.iter().map(|e| &e.path).collect();
+                if entries.iter().any(|e| paths.contains(&e.path)) {
+                    store.baseline_blocked = true;
+                }
                 store.baseline.extend(entries);
-                store.supplemented=true;
+                store.supplemented = true;
             }
             Ok(None) if !dir.join("extended").try_exists()? => (),
-            _ => store.baseline_blocked=true,
+            _ => store.baseline_blocked = true,
         }
         Ok(store)
     }
-    pub fn supplement(&mut self,discover:impl FnOnce()->Vec<Entry>)->io::Result<()> {
-        if self.baseline_blocked || self.baseline.is_empty(){return Err(invalid());}
-        if !self.supplemented {
-            let paths:HashSet<_>=self.baseline.iter().map(|e|&e.path).collect();
-            let extra:Vec<_>=discover().into_iter().filter(|e|!paths.contains(&e.path)).collect();
-            self.save(Kind::Supplement,&extra)?;
-            self.baseline.extend(extra);
-            self.supplemented=true;
+    pub fn supplement(&mut self, discover: impl FnOnce() -> Vec<Entry>) -> io::Result<()> {
+        if self.baseline_blocked || self.baseline.is_empty() {
+            return Err(invalid());
         }
-        if !self.dir.join("extended").try_exists()? {self.publish("extended",b"1\n")?;}
+        if !self.supplemented {
+            let paths: HashSet<_> = self.baseline.iter().map(|e| &e.path).collect();
+            let extra: Vec<_> = discover()
+                .into_iter()
+                .filter(|e| !paths.contains(&e.path))
+                .collect();
+            self.save(Kind::Supplement, &extra)?;
+            self.baseline.extend(extra);
+            self.supplemented = true;
+        }
+        if !self.dir.join("extended").try_exists()? {
+            self.publish("extended", b"1\n")?;
+        }
         Ok(())
     }
     pub fn initialize(&mut self, discover: impl FnOnce() -> Vec<Entry>) -> io::Result<()> {
@@ -253,7 +278,7 @@ impl Store {
         self.save_record(kind, entries, false)
     }
     pub fn batch(&self, kind: Kind, entries: &[Entry]) -> io::Result<File> {
-        if matches!(kind,Kind::Baseline|Kind::Supplement) || entries.is_empty() {
+        if matches!(kind, Kind::Baseline | Kind::Supplement) || entries.is_empty() {
             return Err(invalid());
         }
         self.save_record(kind, entries, true)?;
@@ -266,8 +291,10 @@ impl Store {
         if kind == Kind::Baseline && (file.try_exists()? || entries.is_empty()) {
             return Err(invalid());
         }
-        if kind==Kind::Supplement && file.try_exists()? {return Err(invalid());}
-        if entries.is_empty() && kind!=Kind::Supplement {
+        if kind == Kind::Supplement && file.try_exists()? {
+            return Err(invalid());
+        }
+        if entries.is_empty() && kind != Kind::Supplement {
             if file.try_exists()? {
                 fs::remove_file(file)?;
             }
@@ -276,7 +303,7 @@ impl Store {
         let mut data = format!("LT1\t{}\t{}\t{}\n", kind.name(), self.identity, self.boot);
         let mut seen = HashSet::new();
         for e in entries {
-            if !e.valid(kind) || !seen.insert(&e.path) {
+            if !e.valid(kind) || !seen.insert(e.key()) {
                 return Err(invalid());
             }
             data.push_str(&format!(
@@ -295,7 +322,7 @@ impl Store {
         )
     }
     pub fn session(&self, kind: Kind) -> io::Result<Vec<Entry>> {
-        if matches!(kind,Kind::Baseline|Kind::Supplement) {
+        if matches!(kind, Kind::Baseline | Kind::Supplement) {
             return Err(invalid());
         }
         let Some((boot, entries)) = self.read_record(kind, true)? else {
@@ -330,12 +357,14 @@ impl Store {
         }
         let raw = fs::read_to_string(file)?;
         let (sum, data) = raw.split_once('\n').ok_or_else(invalid)?;
-        let (data,progress)=data.split_once("\n@attempts\n").map_or((data,""),|(head,tail)|(&data[..head.len()+11],tail));
+        let (data, progress) = data
+            .split_once("\n@attempts\n")
+            .map_or((data, ""), |(head, tail)| (&data[..head.len() + 11], tail));
         if sum != format!("{:016x}", checksum(data)) {
             return Err(invalid());
         }
         let batch = data.ends_with("\n@attempts\n");
-        if batch && matches!(kind,Kind::Baseline|Kind::Supplement) {
+        if batch && matches!(kind, Kind::Baseline | Kind::Supplement) {
             return Err(invalid());
         }
         let data = if batch {
@@ -359,6 +388,8 @@ impl Store {
             };
             let op = match *op {
                 "Node" => Op::Node,
+                "Report" => Op::Report,
+                "Command" => Op::Command,
                 "Mode" => Op::Mode,
                 "Service" => Op::Service,
                 "Hal" => Op::Hal,
@@ -374,22 +405,36 @@ impl Store {
                 applied,
             );
             e.guard = guard.to_string();
-            if !e.valid(kind) || !seen.insert(*path) {
+            if !e.valid(kind) || !seen.insert((e.key().0.to_owned(), e.key().1.to_owned())) {
                 return Err(invalid());
             }
             entries.push(e);
         }
-        if entries.is_empty() && kind!=Kind::Supplement {
+        if entries.is_empty() && kind != Kind::Supplement {
             return Err(invalid());
         }
         if batch {
-            let mut attempted=Vec::new();
-            for b in progress.bytes(){match b {
-                b'+'|b's' if attempted.len()<entries.len()=>attempted.push(b==b'+'),
-                b'-' if attempted.last()==Some(&true)=>*attempted.last_mut().unwrap()=false,
-                _=>return Err(invalid()),
-            }}
-            if attempted_only {entries=entries.into_iter().zip(attempted).filter_map(|(e,yes)|yes.then_some(e)).collect();}
+            let mut attempted = Vec::new();
+            for b in progress.bytes() {
+                match b {
+                    b'+' | b's' if attempted.len() < entries.len() => attempted.push(b == b'+'),
+                    b'-' => {
+                        *attempted
+                            .iter_mut()
+                            .rev()
+                            .find(|v| **v)
+                            .ok_or_else(invalid)? = false
+                    }
+                    _ => return Err(invalid()),
+                }
+            }
+            if attempted_only {
+                entries = entries
+                    .into_iter()
+                    .zip(attempted)
+                    .filter_map(|(e, yes)| yes.then_some(e))
+                    .collect();
+            }
         }
         Ok(Some((boot.into(), entries)))
     }
@@ -414,22 +459,28 @@ pub mod tests {
     }
     #[test]
     fn supplement_once() {
-        let root=dir("supplement");
-        let mut s=Store::open(&root,"id","a",true).unwrap();
-        s.initialize(||vec![sample()]).unwrap();
-        let orig=fs::read(root.join("baseline")).unwrap();
-        let mut scans=0;
-        for _ in 0..2 { s.supplement(||{scans+=1;vec![sample()]}).unwrap(); }
-        assert_eq!(scans,1);
-        assert_eq!(orig,fs::read(root.join("baseline")).unwrap());
+        let root = dir("supplement");
+        let mut s = Store::open(&root, "id", "a", true).unwrap();
+        s.initialize(|| vec![sample()]).unwrap();
+        let orig = fs::read(root.join("baseline")).unwrap();
+        let mut scans = 0;
+        for _ in 0..2 {
+            s.supplement(|| {
+                scans += 1;
+                vec![sample()]
+            })
+            .unwrap();
+        }
+        assert_eq!(scans, 1);
+        assert_eq!(orig, fs::read(root.join("baseline")).unwrap());
         drop(s);
-        let mut s=Store::open(&root,"id","b",true).unwrap();
-        s.supplement(||panic!()).unwrap();
+        let mut s = Store::open(&root, "id", "b", true).unwrap();
+        s.supplement(|| panic!()).unwrap();
         drop(s);
-        fs::write(root.join("supplement"),"bad").unwrap();
-        assert!(Store::open(&root,"id","b",true).is_err());
+        fs::write(root.join("supplement"), "bad").unwrap();
+        assert!(Store::open(&root, "id", "b", true).is_err());
         fs::remove_file(root.join("supplement")).unwrap();
-        assert!(Store::open(&root,"id","b",true).is_err());
+        assert!(Store::open(&root, "id", "b", true).is_err());
     }
     #[test]
     fn crash_before_first_change_does_not_replay_plan() {

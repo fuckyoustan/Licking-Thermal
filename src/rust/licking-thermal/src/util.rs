@@ -30,6 +30,18 @@ fn current_tag() -> String {
         .unwrap_or_else(|_| "service".to_string())
 }
 
+pub fn warn_once(path: &str, reason: &str) {
+    static SKIPS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+        std::sync::OnceLock::new();
+    let message = format!("Skipped {path}: {reason}");
+    if SKIPS
+        .get_or_init(Default::default)
+        .lock()
+        .is_ok_and(|mut seen| seen.insert(message.clone()))
+    {
+        log("WARNING", &message);
+    }
+}
 pub fn log(level: &str, msg: &str) {
     let line = format!(
         "[{}] [{}] [{}] {}\n",

@@ -185,11 +185,11 @@ pub fn extend_plan(
     }
     Ok(())
 }
-pub fn undo(store:&Store,e:&Entry)->bool {
+pub fn undo(store: &Store, e: &Entry) -> bool {
     match e.op {
-        Op::Spoof|Op::Hal=>restore_mounts(store,&mut vec![e.clone()]),
-        Op::Service=>control(&e.path,true),
-        _=>crate::balance::restore_node(e),
+        Op::Spoof | Op::Hal => restore_mounts(store, &mut vec![e.clone()]),
+        Op::Service => control(&e.path, true),
+        _ => crate::balance::restore_node(e),
     }
 }
 pub fn apply(store: &Store, e: &Entry) -> bool {
@@ -207,8 +207,8 @@ pub fn apply(store: &Store, e: &Entry) -> bool {
                 && mount_state(store, e) == Mount::Owned
         }
         Op::Service => control(&e.path, false),
-        Op::Node | Op::Mode => crate::balance::apply_node(e),
-        Op::Charge => false,
+        Op::Node | Op::Mode | Op::Command => crate::balance::apply_node(e),
+        Op::Charge | Op::Report => false,
     }
 }
 

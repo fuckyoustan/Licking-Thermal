@@ -2,6 +2,7 @@ mod balance;
 mod charge;
 mod chip;
 mod daemon;
+mod mtk;
 mod ops;
 mod recovery;
 mod universal;

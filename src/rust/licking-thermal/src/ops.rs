@@ -28,6 +28,7 @@ const SAMSUNG: &str = "/sys/kernel/eara_thermal/enable";
 const KGSL: &[&str] = &[
     "throttling",
     "bus_split",
+    "max_gpuclk",
     "adreno_idler_active",
     "thermal_pwrlevel",
     "force_no_nap",
@@ -43,6 +44,7 @@ pub fn known_node(p: &str) -> bool {
         || MTK.contains(&p)
         || QCOM.contains(&p)
         || p == SAMSUNG
+        || (p.starts_with("/sys/") && p.contains("msm_thermal") && name == "enabled")
         || (p.starts_with(THERMAL) && matches!(name, "policy" | "mode" | "thm_enable"))
         || (p.starts_with(CPU)
             && name == "online"
@@ -99,6 +101,7 @@ fn target<'a>(p: &str, current: &str, aggressive: bool, policy: &'a str) -> Opti
 pub fn discover(caps: &Caps) -> Vec<Entry> {
     let mut files: Vec<PathBuf> = BASE.iter().map(PathBuf::from).collect();
     if caps.mtk() {
+        files.extend(crate::mtk::files());
         files.extend(MTK.iter().map(PathBuf::from));
     }
     if caps.samsung() {
@@ -108,6 +111,22 @@ pub fn discover(caps: &Caps) -> Vec<Entry> {
         files.extend(QCOM.iter().map(PathBuf::from));
         let dir = Path::new("/sys/class/kgsl/kgsl-3d0");
         files.extend(KGSL.iter().map(|n| dir.join(n)));
+        if !dir.is_dir() {
+            let mut dirs = vec![];
+            collect_dirs(
+                "/sys/devices/platform/soc",
+                &|p| p.ends_with("kgsl/kgsl-3d0"),
+                &mut dirs,
+            );
+            for d in dirs {
+                files.extend(KGSL.iter().map(|n| d.join(n)));
+            }
+        }
+        collect_files(
+            "/sys",
+            &|p| p.ends_with("enabled") && p.to_string_lossy().contains("msm_thermal"),
+            &mut files,
+        );
     }
     if caps.mali {
         let mut dirs = Vec::new();
@@ -139,6 +158,18 @@ pub fn discover(caps: &Caps) -> Vec<Entry> {
             continue;
         }
         let Some(mode) = node_mode(p) else { continue };
+        if crate::mtk::known(p) {
+            if let Ok(raw) = fs::read_to_string(p) {
+                entries.push(Entry::new(
+                    Op::Report,
+                    p,
+                    &crate::mtk::encode(&raw),
+                    mode,
+                    "",
+                ));
+            }
+            continue;
+        }
         if known_node(p) {
             let original = read_trim(p);
             if target(p, &original, false, "step_wise").is_some() {
@@ -178,6 +209,27 @@ pub fn plan_nodes(baseline: &[Entry], aggressive: bool, kill: bool, policy: &str
         let p = &base.path;
         let zone = p.starts_with(THERMAL);
         let mut e = base.clone();
+        if e.op == Op::Report {
+            if mounted.contains(p.as_str()) {
+                continue;
+            }
+            if let (Ok(raw), Some(mode), Ok(id)) = (
+                fs::read_to_string(p),
+                node_mode(p),
+                crate::universal::identity(Path::new(p)),
+            ) {
+                let mut group = crate::mtk::commands(p, &raw, aggressive);
+                if group.is_empty() {
+                    warn_once(p, "unknown driver report");
+                }
+                for e in &mut group {
+                    e.mode = mode;
+                    e.guard = format!("{}|{id}", crate::mtk::encode(&raw));
+                }
+                entries.extend(group);
+            }
+            continue;
+        }
         if base.op == Op::Node && (!zone || !kill || p.ends_with("/policy")) {
             if let Some(v) = target(p, &e.value, aggressive, policy) {
                 e.applied = v.into();
@@ -215,7 +267,7 @@ pub fn plan_nodes(baseline: &[Entry], aggressive: bool, kill: bool, policy: &str
         if e.path.starts_with(CPU) && value != "0" {
             return false;
         }
-        snapshot(e, mode, value, &id)
+        e.op == Op::Command || snapshot(e, mode, value, &id)
     });
     entries
 }
@@ -223,6 +275,28 @@ pub fn plan_nodes(baseline: &[Entry], aggressive: bool, kill: bool, policy: &str
 #[cfg(test)]
 mod node_tests {
     use super::*;
+    #[test]
+    fn chip_paths() {
+        assert_eq!(KGSL.len(), 9);
+        assert_eq!(
+            target(
+                "/sys/devices/platform/soc/x/kgsl/kgsl-3d0/max_gpuclk",
+                "500",
+                true,
+                ""
+            ),
+            Some("0")
+        );
+        assert_eq!(
+            target(
+                "/sys/devices/platform/msm_thermal/parameters/enabled",
+                "Y",
+                true,
+                ""
+            ),
+            Some("N")
+        );
+    }
     #[test]
     fn session_snapshot_preserves_current_mode_and_value() {
         let mut e = crate::recovery::tests::sample();
