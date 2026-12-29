@@ -22,13 +22,13 @@ fn classify(e: &Entry, count: usize, id: &str) -> Mount {
 }
 
 #[cfg(unix)]
-fn identity(path: &Path) -> io::Result<String> {
+pub fn identity(path: &Path) -> io::Result<String> {
     use std::os::unix::fs::MetadataExt;
     let meta = fs::metadata(path)?;
     Ok(format!("{}:{}", meta.dev(), meta.ino()))
 }
 #[cfg(not(unix))]
-fn identity(_: &Path) -> io::Result<String> {
+pub fn identity(_: &Path) -> io::Result<String> {
     Err(invalid())
 }
 
@@ -98,7 +98,7 @@ fn service_plan(names: &[String], running: impl Fn(&str) -> bool) -> Vec<Entry> 
         .map(|n| Entry::new(Op::Service, n, "running", 0, "stopped"))
         .collect()
 }
-fn service_state(name: &str) -> String {
+pub fn service_state(name: &str) -> String {
     run_out("getprop", &[&format!("init.svc.{name}")])
         .trim()
         .into()

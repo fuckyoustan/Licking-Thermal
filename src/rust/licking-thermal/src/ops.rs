@@ -153,21 +153,32 @@ pub fn discover(caps: &Caps) -> Vec<Entry> {
     entries
 }
 
+fn snapshot(e: &mut Entry, mode: u32, value: String, id: &str) -> bool {
+    if e.op == Op::Node {
+        if target(&e.path, &value, false, "step_wise").is_none() {
+            return false;
+        }
+        e.value = value;
+    }
+    e.mode = mode;
+    e.guard = format!("{}|{id}", if e.guard == "kill" { "kill" } else { "node" });
+    true
+}
+
 pub fn plan_nodes(baseline: &[Entry], aggressive: bool, kill: bool, policy: &str) -> Vec<Entry> {
+    let Ok(table) = fs::read_to_string("/proc/self/mountinfo") else {
+        return Vec::new();
+    };
+    let mounted: std::collections::HashSet<_> = table
+        .lines()
+        .filter_map(|l| l.split_ascii_whitespace().nth(4))
+        .collect();
     let mut entries = Vec::new();
     for base in baseline {
         let p = &base.path;
         let zone = p.starts_with(THERMAL);
         let mut e = base.clone();
         if base.op == Op::Node && (!zone || !kill || p.ends_with("/policy")) {
-            if p.starts_with(CPU) {
-                e.value = read_trim(p);
-                if e.value != "0" {
-                    continue;
-                }
-                let Some(mode) = node_mode(p) else { continue };
-                e.mode = mode;
-            }
             if let Some(v) = target(p, &e.value, aggressive, policy) {
                 e.applied = v.into();
                 if kill && zone {
@@ -182,12 +193,46 @@ pub fn plan_nodes(baseline: &[Entry], aggressive: bool, kill: bool, policy: &str
             entries.push(e);
         }
     }
+    entries.retain_mut(|e| {
+        let p = Path::new(&e.path);
+        if p.ancestors()
+            .take_while(|a| *a != Path::new("/sys") && *a != Path::new("/proc"))
+            .any(|a| mounted.contains(a.to_str().unwrap_or_default()))
+        {
+            return false;
+        }
+        let Ok(id) = crate::universal::identity(p) else {
+            return false;
+        };
+        let Some(mode) = node_mode(&e.path) else {
+            return false;
+        };
+        let value = if e.op == Op::Node {
+            read_trim(&e.path)
+        } else {
+            String::new()
+        };
+        if e.path.starts_with(CPU) && value != "0" {
+            return false;
+        }
+        snapshot(e, mode, value, &id)
+    });
     entries
 }
 
 #[cfg(test)]
 mod node_tests {
     use super::*;
+    #[test]
+    fn session_snapshot_preserves_current_mode_and_value() {
+        let mut e = crate::recovery::tests::sample();
+        assert!(snapshot(&mut e, 0o640, "19".into(), "1:3"));
+        assert_eq!(
+            (e.mode, e.value.as_str(), e.guard.as_str()),
+            (0o640, "19", "node|1:3")
+        );
+        assert!(!snapshot(&mut e, 0o640, "invalid value".into(), "1:3"));
+    }
     #[test]
     fn reversible_targets_only() {
         assert!(!known_node("/proc/ppm/policy_status"));

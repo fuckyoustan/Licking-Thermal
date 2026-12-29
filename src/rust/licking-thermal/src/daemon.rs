@@ -17,8 +17,6 @@ const APP_CONFIGS: &str = "/data/adb/modules/LickingT/AppConfigs.txt";
 const PORN_CATEGORIES: &str = "/data/adb/modules/LickingT/PornArchive/PornCategories.txt";
 const MODULE_PROP: &str = "/data/adb/modules/LickingT/module.prop";
 const PIDFILE: &str = "/data/adb/modules/LickingT/daemon.pid";
-const CHARGE_BACKUP: &str = "/data/adb/modules/LickingT/chargebackup.txt";
-const AGGHAL_STATE: &str = "/data/adb/modules/LickingT/CurrentAggHalState";
 const DEFAULT_GRACE_SECONDS: u64 = 30;
 const MAX_STARTUP_RESTORE_ATTEMPTS: usize = 3;
 
@@ -807,6 +805,77 @@ mod recovery_tests {
         r
     }
     #[test]
+    fn unchanged_profile_retry_keeps_original_batch() {
+        use std::io::Write;
+        let mut r = both();
+        let e = crate::recovery::tests::sample();
+        r.store
+            .batch(Kind::Profile, std::slice::from_ref(&e))
+            .unwrap()
+            .write_all(b"+")
+            .unwrap();
+        r.profile.push(e);
+        let file = r.store.dir.join("profile");
+        let batch = fs::read(&file).unwrap();
+        assert_eq!(r.restore_profile(), Job::Pending);
+        assert_eq!(fs::read(&file).unwrap(), batch);
+    }
+    #[test]
+    fn migration_survives_our_failure_status() {
+        let root = crate::recovery::tests::dir("migration");
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("CurrentZoneState"), "0").unwrap();
+        fs::write(root.join("CurrentState"), "NotHorny").unwrap();
+        fs::write(
+            root.join("chargebackup.txt"),
+            "/sys/class/power_supply/usb/current_max|3000000\n",
+        )
+        .unwrap();
+        let dir = root.join(".recovery");
+        for boot in ["one", "one", "two"] {
+            let r = Recovery::new(Store::open(&dir, "id", boot, true).unwrap());
+            assert_eq!(r.check_legacy(&root).is_ok(), boot == "two");
+            fs::write(root.join("CurrentState"), "RestoreFailed").unwrap();
+        }
+        assert!(dir.join("legacy.archive").is_file());
+        assert!(!dir.join("legacy.review").exists());
+    }
+    #[test]
+    fn bad_baseline_still_attempts_both_sessions() {
+        let dir = crate::recovery::tests::dir("recover-blocked");
+        let mut s = Store::open(&dir, "id", "boot", true).unwrap();
+        s.initialize(|| vec![crate::recovery::tests::sample()])
+            .unwrap();
+        s.save(Kind::Profile, &s.baseline).unwrap();
+        let mut e = Entry::new(
+            crate::recovery::Op::Charge,
+            "/sys/devices/test/power_supply/usb/current_max",
+            "100",
+            0o640,
+            "5750000",
+        );
+        e.guard = "plug_count:3|4:5".into();
+        s.save(Kind::Charge, &[e]).unwrap();
+        drop(s);
+        fs::write(dir.join("baseline"), "broken").unwrap();
+        let mut r = Recovery::new(Store::open_for_recovery(&dir, "id", "boot", true).unwrap());
+        let mut calls = (0, 0);
+        assert!(!r.retry_with(
+            Instant::now(),
+            |_| {
+                calls.0 += 1;
+                Job::Done
+            },
+            |_| {
+                calls.1 += 1;
+                Job::Done
+            }
+        ));
+        assert_eq!(calls, (1, 1));
+        assert_eq!(r.state(false), "RestoreFailed");
+        assert_eq!(fs::read_to_string(dir.join("baseline")).unwrap(), "broken");
+    }
+    #[test]
     fn failed_startup() {
         let mut r = both();
         let mut now = Instant::now();
@@ -893,6 +962,7 @@ enum Job {
 struct Recovery {
     store: Store,
     profile: Vec<Entry>,
+    profile_dirty: bool,
     charge: Charge,
     thermal: Job,
     power: Job,
@@ -924,25 +994,31 @@ impl Recovery {
         let mut charge = Charge::default();
         let thermal = load_session(&store, Kind::Profile, &mut profile);
         let power = load_session(&store, Kind::Charge, &mut charge.pending);
+        let blocked = store.baseline_blocked;
         Self {
             store,
             profile,
+            profile_dirty: false,
             charge,
             thermal,
             power,
-            blocked: false,
+            blocked,
             next: None,
             failures: 0,
         }
     }
 
-    fn prepare(&mut self, daemon: bool) -> io::Result<()> {
-        let legacy = Path::new(MODPATH).join("HalMountFallback").try_exists()?
-            || Path::new(AGGHAL_STATE).try_exists()?
+    fn check_legacy(&self, root: &Path) -> io::Result<()> {
+        let backup = root.join("chargebackup.txt");
+        let state = read_trim(root.join("CurrentState"));
+        let assessed = self.store.dir.join("legacy.boot").try_exists()?;
+        let legacy = root.join("HalMountFallback").try_exists()?
+            || root.join("CurrentAggHalState").try_exists()?
             || (self.store.baseline.is_empty()
-                && (read_trim(STATE_FILE) == "Horny"
-                    || (Path::new(MODPATH).join("CurrentZoneState").try_exists()?
-                        && read_trim(STATE_FILE) != "NotHorny")));
+                && (state == "Horny"
+                    || (root.join("CurrentZoneState").try_exists()?
+                        && state != "NotHorny"
+                        && !(assessed && state == "RestoreFailed"))));
         let manual = self.store.dir.join("legacy.review");
         if legacy && !manual.try_exists()? {
             self.store.publish(
@@ -950,16 +1026,22 @@ impl Recovery {
                 b"Check previous profile changes before activation\n",
             )?;
         }
-        if !charge::legacy_ready(
-            &self.store,
-            Path::new(CHARGE_BACKUP),
-            manual.try_exists()? || !self.ready(),
-        )? && (manual.try_exists()? || Path::new(CHARGE_BACKUP).try_exists()?)
+        if !charge::legacy_ready(&self.store, &backup, manual.try_exists()? || !self.ready())?
+            && (manual.try_exists()? || backup.try_exists()?)
         {
             return Err(io::Error::other(
                 "legacy changes: reboot for charge backup or inspect unresolved markers",
             ));
         }
+        Ok(())
+    }
+    fn prepare(&mut self, daemon: bool) -> io::Result<()> {
+        if self.store.baseline_blocked {
+            return Err(io::Error::other(
+                "Missing, damaged or incompatible baseline; only session recovery is allowed",
+            ));
+        }
+        self.check_legacy(Path::new(MODPATH))?;
         if daemon && self.ready() {
             self.store
                 .initialize(|| crate::ops::discover(&chip::detect()))?;
@@ -980,6 +1062,7 @@ impl Recovery {
         }
     }
     fn restore_profile(&mut self) -> Job {
+        let before = self.profile.len();
         universal::restore_mounts(&self.store, &mut self.profile);
         balance::restore_nodes(&mut self.profile);
         if !self
@@ -989,7 +1072,10 @@ impl Recovery {
         {
             universal::restore_services(&mut self.profile);
         }
-        if self.store.save(Kind::Profile, &self.profile).is_ok() && self.profile.is_empty() {
+        if self.profile_dirty || before != self.profile.len() {
+            self.profile_dirty = self.store.save(Kind::Profile, &self.profile).is_err();
+        }
+        if !self.profile_dirty && self.profile.is_empty() {
             Job::Done
         } else {
             Job::Pending
@@ -1082,7 +1168,7 @@ fn open_store(daemon: bool) -> io::Result<Store> {
         return Err(invalid());
     }
     let identity = format!("{}|{}|{}", device.trim(), rom.trim(), kernel);
-    Store::open(
+    Store::open_for_recovery(
         &Path::new(MODPATH).join(".recovery"),
         &identity,
         &read_trim("/proc/sys/kernel/random/boot_id"),

@@ -117,6 +117,28 @@ ui_print ""
 ui_print "======================================"
 ui_print "             FINALIZATION              "
 ui_print "======================================"
+previous=/data/adb/modules/LickingT
+if [ -d "$previous" ] && [ "$(cd "$previous" && pwd -P)" != "$(cd "$MODPATH" && pwd -P)" ]; then
+    (
+        umask 077
+        preserve() {
+            src="$previous/$1"
+            dst="$MODPATH/$1"
+            [ ! -L "$src" ] && [ ! -L "$dst" ] || exit 1
+            [ -e "$src" ] || return 0
+            [ -f "$src" ] && [ ! -e "$dst" ] && cp "$src" "$dst" && cmp -s "$src" "$dst" || exit 1
+        }
+        if [ -e "$previous/.recovery" ] || [ -L "$previous/.recovery" ]; then
+            [ -d "$previous/.recovery" ] && [ ! -L "$previous/.recovery" ] && mkdir "$MODPATH/.recovery" || exit 1
+            for name in baseline initialized profile charge profile.expired charge.expired legacy.review legacy.boot legacy.archive; do
+                preserve ".recovery/$name"
+            done
+        fi
+        for name in CurrentState CurrentZoneState CurrentAggHalState HalMountFallback chargebackup.txt; do
+            preserve "$name"
+        done
+    ) || abort "! Failed to preserve recovery data. Retry the update in Balance mode."
+fi
 touch "$MODPATH/skip_mountify"
 if [ "$KSU" = "true" ] || [ "$APATCH" = "true" ]; then
     ui_print " Configuring systemless mount"

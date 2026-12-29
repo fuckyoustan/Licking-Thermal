@@ -1,6 +1,7 @@
 use crate::balance;
 use crate::recovery::{Entry, Kind, Op, Store};
 use crate::util::{node_mode, read_trim, sorted_entries};
+use std::io::Write;
 use std::{collections::HashSet, fs, io, path::Path};
 
 fn target(name: &str) -> Option<&'static str> {
@@ -19,7 +20,7 @@ pub fn valid(e: &Entry) -> bool {
         && e.value.parse::<u64>().is_ok()
         && target(e.path.rsplit('/').next().unwrap_or_default()) == Some(e.applied.as_str())
 }
-fn session(path: &str) -> Option<String> {
+pub fn session(path: &str) -> Option<String> {
     let dir = Path::new(path).parent()?;
     if read_trim(dir.join("online")) != "1" {
         return None;
@@ -27,7 +28,8 @@ fn session(path: &str) -> Option<String> {
     for key in ["charge_session_id", "plug_count"] {
         let id = read_trim(dir.join(key));
         if id.parse::<u64>().is_ok_and(|n| n > 0) {
-            return Some(format!("{key}:{id}"));
+            let node = crate::universal::identity(Path::new(path)).ok()?;
+            return Some(format!("{key}:{id}|{node}"));
         }
     }
     None
@@ -93,13 +95,17 @@ impl Charge {
             return false;
         }
         let entries = discover();
-        if entries.is_empty() || store.save(Kind::Charge, &entries).is_err() {
+        let Ok(mut journal) = store.batch(Kind::Charge, &entries) else {
             return false;
-        }
+        };
         for e in entries {
-            let ok = session(&e.path).as_ref() == Some(&e.guard)
-                && read_trim(&e.path) == e.value
-                && balance::apply_node(&e);
+            if session(&e.path).as_ref() != Some(&e.guard)
+                || read_trim(&e.path) != e.value
+                || journal.write_all(b"+").is_err()
+            {
+                return false;
+            }
+            let ok = balance::apply_node(&e);
             self.pending.push(e);
             if !ok {
                 return false;

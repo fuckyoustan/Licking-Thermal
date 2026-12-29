@@ -126,10 +126,24 @@ pub struct Store {
     identity: String,
     _lock: File,
     pub baseline: Vec<Entry>,
+    pub baseline_blocked: bool,
 }
 
 impl Store {
+    #[cfg(test)]
     pub fn open(dir: &Path, identity: &str, boot: &str, create: bool) -> io::Result<Self> {
+        let store = Self::open_for_recovery(dir, identity, boot, create)?;
+        if store.baseline_blocked {
+            return Err(invalid());
+        }
+        Ok(store)
+    }
+    pub fn open_for_recovery(
+        dir: &Path,
+        identity: &str,
+        boot: &str,
+        create: bool,
+    ) -> io::Result<Self> {
         if !field(identity) || !field(boot) {
             return Err(invalid());
         }
@@ -161,19 +175,23 @@ impl Store {
             boot: boot.into(),
             _lock: lock,
             baseline: Vec::new(),
+            baseline_blocked: false,
         };
-        if let Some((_, entries)) = store.load(Kind::Baseline)? {
-            store.baseline = entries;
-        } else if !create
-            || dir.join("profile").try_exists()?
-            || dir.join("charge").try_exists()?
-            || dir.join("initialized").try_exists()?
-        {
-            return Err(invalid());
+        match store.load(Kind::Baseline) {
+            Ok(Some((_, entries))) => store.baseline = entries,
+            Ok(None)
+                if create
+                    && ["profile", "charge", "initialized"]
+                        .iter()
+                        .all(|name| matches!(dir.join(name).try_exists(), Ok(false))) => {}
+            _ => store.baseline_blocked = true,
         }
         Ok(store)
     }
     pub fn initialize(&mut self, discover: impl FnOnce() -> Vec<Entry>) -> io::Result<()> {
+        if self.baseline_blocked {
+            return Err(invalid());
+        }
         if self.baseline.is_empty() {
             let entries = discover();
             self.save(Kind::Baseline, &entries)?;
@@ -206,6 +224,18 @@ impl Store {
         self.sync()
     }
     pub fn save(&self, kind: Kind, entries: &[Entry]) -> io::Result<()> {
+        self.save_record(kind, entries, false)
+    }
+    pub fn batch(&self, kind: Kind, entries: &[Entry]) -> io::Result<File> {
+        if kind == Kind::Baseline || entries.is_empty() {
+            return Err(invalid());
+        }
+        self.save_record(kind, entries, true)?;
+        OpenOptions::new()
+            .append(true)
+            .open(self.dir.join(kind.name()))
+    }
+    fn save_record(&self, kind: Kind, entries: &[Entry], batch: bool) -> io::Result<()> {
         let file = self.dir.join(kind.name());
         if kind == Kind::Baseline && (file.try_exists()? || entries.is_empty()) {
             return Err(invalid());
@@ -227,6 +257,11 @@ impl Store {
                 e.op, e.path, e.mode, e.value, e.applied, e.guard
             ));
         }
+        // Only same-boot recovery replays progress. Each attempted action appends
+        // one byte to the open journal without a per-node fsync or rewrite.
+        if batch {
+            data.push_str("@attempts\n");
+        }
         self.publish(
             kind.name(),
             format!("{:016x}\n{}", checksum(&data), data).as_bytes(),
@@ -236,10 +271,13 @@ impl Store {
         if kind == Kind::Baseline {
             return Err(invalid());
         }
-        let Some((boot, entries)) = self.load(kind)? else {
+        let Some((boot, entries)) = self.read_record(kind, true)? else {
             return Ok(Vec::new());
         };
         if boot == self.boot {
+            if entries.is_empty() {
+                self.save(kind, &[])?;
+            }
             return Ok(entries);
         }
         fs::rename(
@@ -250,6 +288,13 @@ impl Store {
         Ok(Vec::new())
     }
     pub fn load(&self, kind: Kind) -> io::Result<Option<(String, Vec<Entry>)>> {
+        self.read_record(kind, false)
+    }
+    fn read_record(
+        &self,
+        kind: Kind,
+        attempted_only: bool,
+    ) -> io::Result<Option<(String, Vec<Entry>)>> {
         let file = self.dir.join(kind.name());
         match fs::symlink_metadata(&file) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -258,9 +303,20 @@ impl Store {
         }
         let raw = fs::read_to_string(file)?;
         let (sum, data) = raw.split_once('\n').ok_or_else(invalid)?;
+        let data = data.trim_end_matches('+');
+        let attempts = raw.len() - sum.len() - 1 - data.len();
         if sum != format!("{:016x}", checksum(data)) {
             return Err(invalid());
         }
+        let batch = data.ends_with("\n@attempts\n");
+        if (batch && kind == Kind::Baseline) || (!batch && attempts != 0) {
+            return Err(invalid());
+        }
+        let data = if batch {
+            data.strip_suffix("@attempts\n").ok_or_else(invalid)?
+        } else {
+            data
+        };
         let mut lines = data.lines();
         let prefix = format!("LT1\t{}\t{}\t", kind.name(), self.identity);
         let boot = lines
@@ -297,8 +353,11 @@ impl Store {
             }
             entries.push(e);
         }
-        if entries.is_empty() {
+        if entries.is_empty() || attempts > entries.len() {
             return Err(invalid());
+        }
+        if batch && attempted_only {
+            entries.truncate(attempts);
         }
         Ok(Some((boot.into(), entries)))
     }
@@ -320,6 +379,15 @@ pub mod tests {
     }
     pub fn sample() -> Entry {
         Entry::new(Op::Node, "/proc/sys/kernel/sched_boost", "37", 0o440, "0")
+    }
+    #[test]
+    fn crash_before_first_change_does_not_replay_plan() {
+        let path = dir("no-attempts");
+        let mut s = Store::open(&path, "id", "boot", true).unwrap();
+        s.initialize(|| vec![sample()]).unwrap();
+        drop(s.batch(Kind::Profile, &[sample()]).unwrap());
+        assert!(s.session(Kind::Profile).unwrap().is_empty());
+        assert!(!path.join("profile").exists());
     }
     #[test]
     fn once_per_process() {
