@@ -4,6 +4,7 @@ mod balance;
 mod chip;
 mod daemon;
 mod ops;
+mod recovery;
 mod universal;
 mod util;
 

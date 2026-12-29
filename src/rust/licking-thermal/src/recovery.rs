@@ -1,0 +1,372 @@
+use std::collections::HashSet;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
+#[cfg(unix)]
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Baseline,
+    Profile,
+    Charge,
+}
+impl Kind {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Baseline => "baseline",
+            Self::Profile => "profile",
+            Self::Charge => "charge",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Op {
+    Node,
+    Mode,
+    Spoof,
+    Hal,
+    Service,
+    Charge,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    pub op: Op,
+    pub path: String,
+    pub value: String,
+    pub mode: u32,
+    pub applied: String,
+    pub guard: String,
+}
+
+impl Entry {
+    pub fn new(op: Op, path: &str, value: &str, mode: u32, applied: &str) -> Self {
+        Self {
+            op,
+            path: path.into(),
+            value: value.into(),
+            mode,
+            applied: applied.into(),
+            guard: String::new(),
+        }
+    }
+    fn valid(&self, kind: Kind) -> bool {
+        let p = self.path.as_str();
+        if self.mode > 0o777
+            || !field(p)
+            || p.contains(['\\', ' '])
+            || p.split('/').any(|s| matches!(s, "." | ".."))
+            || p.contains("//")
+            || [&self.value, &self.applied, &self.guard]
+                .iter()
+                .any(|s| s.chars().any(char::is_control))
+        {
+            return false;
+        }
+        if (kind == Kind::Charge) != (self.op == Op::Charge) {
+            return false;
+        }
+        match self.op {
+            Op::Service => {
+                kind == Kind::Profile
+                    && (p.contains("therm") || p.starts_with("miui.mqsas"))
+                    && p.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"._-@".contains(&b))
+                    && self.value == "running"
+                    && self.applied == "stopped"
+            }
+            Op::Spoof => {
+                p.starts_with("/sys/devices/virtual/thermal/thermal_zone") && p.ends_with("/temp")
+            }
+            Op::Hal => {
+                [
+                    "/system/lib/",
+                    "/system/lib64/",
+                    "/vendor/lib/",
+                    "/vendor/lib64/",
+                    "/vendor/bin/",
+                ]
+                .iter()
+                .any(|prefix| p.starts_with(prefix))
+                    && p.rsplit('/')
+                        .next()
+                        .is_some_and(|name| name.contains("thermal") || name.contains("throttl"))
+            }
+            Op::Mode => {
+                p.starts_with("/sys/devices/virtual/thermal/")
+                    || (p.starts_with("/sys/devices/") && p.contains(".mali/"))
+            }
+            Op::Node => {
+                field(&self.value)
+                    && (p.starts_with("/sys/devices/")
+                        || p.starts_with("/sys/module/")
+                        || p == "/sys/kernel/eara_thermal/enable"
+                        || p == "/proc/sys/kernel/sched_boost"
+                        || p.starts_with("/proc/cpufreq/")
+                        || matches!(
+                            p,
+                            "/proc/ppm/enabled"
+                                | "/proc/eem/eem_status"
+                                | "/proc/mtk_batoc_throttling/battery_oc_protect_stop"
+                        ))
+            }
+            Op::Charge => {
+                field(&self.value)
+                    && field(&self.guard)
+                    && (p.starts_with("/sys/devices/") || p.starts_with("/sys/kernel/"))
+            }
+        }
+    }
+}
+
+fn field(s: &str) -> bool {
+    !s.trim().is_empty() && !s.chars().any(char::is_control)
+}
+pub fn invalid() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        "invalid or incompatible recovery record",
+    )
+}
+
+fn checksum(data: &str) -> u64 {
+    data.bytes().fold(0xcbf29ce484222325, |n, b| {
+        (n ^ u64::from(b)).wrapping_mul(0x100000001b3)
+    })
+}
+
+pub struct Store {
+    pub dir: PathBuf,
+    pub boot: String,
+    identity: String,
+    _lock: File,
+    pub baseline: Vec<Entry>,
+}
+
+impl Store {
+    pub fn open(dir: &Path, identity: &str, boot: &str, create: bool) -> io::Result<Self> {
+        if !field(identity) || !field(boot) {
+            return Err(invalid());
+        }
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        builder.mode(0o700);
+        if let Err(e) = builder.create(dir) {
+            if e.kind() != io::ErrorKind::AlreadyExists {
+                return Err(e);
+            }
+        }
+        if !fs::symlink_metadata(dir)?.is_dir() {
+            return Err(invalid());
+        }
+        #[cfg(unix)]
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+        let lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(dir.join("lock"))?;
+        lock.try_lock().map_err(io::Error::from)?;
+        let mut store = Self {
+            dir: dir.into(),
+            identity: identity.into(),
+            boot: boot.into(),
+            _lock: lock,
+            baseline: Vec::new(),
+        };
+        if let Some((_, entries)) = store.load(Kind::Baseline)? {
+            store.baseline = entries;
+        } else if !create
+            || dir.join("profile").try_exists()?
+            || dir.join("charge").try_exists()?
+            || dir.join("initialized").try_exists()?
+        {
+            return Err(invalid());
+        }
+        Ok(store)
+    }
+    pub fn initialize(&mut self, discover: impl FnOnce() -> Vec<Entry>) -> io::Result<()> {
+        if self.baseline.is_empty() {
+            let entries = discover();
+            self.save(Kind::Baseline, &entries)?;
+            self.baseline = entries;
+        }
+        if !self.dir.join("initialized").try_exists()? {
+            self.publish("initialized", b"1\n")?;
+        }
+        Ok(())
+    }
+    fn sync(&self) -> io::Result<()> {
+        #[cfg(unix)]
+        File::open(&self.dir)?.sync_all()?;
+        Ok(())
+    }
+    pub fn publish(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        let temp = self.dir.join("pending.tmp");
+        if temp.try_exists()? {
+            fs::remove_file(&temp)?;
+        }
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let mut file = options.open(&temp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(temp, self.dir.join(name))?;
+        self.sync()
+    }
+    pub fn save(&self, kind: Kind, entries: &[Entry]) -> io::Result<()> {
+        let file = self.dir.join(kind.name());
+        if kind == Kind::Baseline && (file.try_exists()? || entries.is_empty()) {
+            return Err(invalid());
+        }
+        if entries.is_empty() {
+            if file.try_exists()? {
+                fs::remove_file(file)?;
+            }
+            return self.sync();
+        }
+        let mut data = format!("LT1\t{}\t{}\t{}\n", kind.name(), self.identity, self.boot);
+        let mut seen = HashSet::new();
+        for e in entries {
+            if !e.valid(kind) || !seen.insert(&e.path) {
+                return Err(invalid());
+            }
+            data.push_str(&format!(
+                "{:?}\t{}\t{}\t{}\t{}\t{}\n",
+                e.op, e.path, e.mode, e.value, e.applied, e.guard
+            ));
+        }
+        self.publish(
+            kind.name(),
+            format!("{:016x}\n{}", checksum(&data), data).as_bytes(),
+        )
+    }
+    pub fn load(&self, kind: Kind) -> io::Result<Option<(String, Vec<Entry>)>> {
+        let file = self.dir.join(kind.name());
+        match fs::symlink_metadata(&file) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Ok(m) if m.is_file() => {}
+            _ => return Err(invalid()),
+        }
+        let raw = fs::read_to_string(file)?;
+        let (sum, data) = raw.split_once('\n').ok_or_else(invalid)?;
+        if sum != format!("{:016x}", checksum(data)) {
+            return Err(invalid());
+        }
+        let mut lines = data.lines();
+        let prefix = format!("LT1\t{}\t{}\t", kind.name(), self.identity);
+        let boot = lines
+            .next()
+            .and_then(|l| l.strip_prefix(&prefix))
+            .filter(|s| field(s))
+            .ok_or_else(invalid)?;
+        let mut seen = HashSet::new();
+        let mut entries = Vec::new();
+        for line in lines {
+            let parts: Vec<_> = line.split('\t').collect();
+            let [op, path, mode, value, applied, guard] = parts.as_slice() else {
+                return Err(invalid());
+            };
+            let op = match *op {
+                "Node" => Op::Node,
+                "Mode" => Op::Mode,
+                "Service" => Op::Service,
+                "Hal" => Op::Hal,
+                "Spoof" => Op::Spoof,
+                "Charge" => Op::Charge,
+                _ => return Err(invalid()),
+            };
+            let mut e = Entry::new(
+                op,
+                path,
+                value,
+                mode.parse().map_err(|_| invalid())?,
+                applied,
+            );
+            e.guard = guard.to_string();
+            if !e.valid(kind) || !seen.insert(*path) {
+                return Err(invalid());
+            }
+            entries.push(e);
+        }
+        if entries.is_empty() {
+            return Err(invalid());
+        }
+        Ok(Some((boot.into(), entries)))
+    }
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    pub fn dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("lt-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        dir
+    }
+    pub fn sample() -> Entry {
+        Entry::new(Op::Node, "/proc/sys/kernel/sched_boost", "37", 0o440, "0")
+    }
+    #[test]
+    fn once_per_process() {
+        let path = dir("once");
+        assert!(Store::open(&path, "id", "boot", false).is_err());
+        let mut created = 0;
+        for boot in ["boot", "next"] {
+            let mut s = Store::open(&path, "id", boot, true).unwrap();
+            s.initialize(|| {
+                created += 1;
+                vec![sample()]
+            })
+            .unwrap();
+            if boot == "next" {
+                fs::remove_file(path.join("baseline")).unwrap();
+                for _ in 0..100 {
+                    assert_eq!(s.baseline[0].value, "37");
+                }
+            }
+        }
+        assert_eq!(created, 1);
+    }
+    #[test]
+    fn corrupt_or_mismatched() {
+        let path = dir("bad");
+        let mut s = Store::open(&path, "id", "boot", true).unwrap();
+        s.initialize(|| vec![sample()]).unwrap();
+        assert!(Store::open(&path, "id", "boot", true).is_err());
+        assert!(s.save(Kind::Baseline, &[sample()]).is_err());
+        drop(s);
+        let file = path.join("baseline");
+        let data = fs::read(&file).unwrap();
+        for (id, original) in [
+            ("other", data.as_slice()),
+            ("id", &data[..data.len() - 2]),
+            ("id", b"".as_slice()),
+        ] {
+            fs::write(&file, original).unwrap();
+            assert!(Store::open(&path, id, "boot", true).is_err());
+            assert_eq!(fs::read(&file).unwrap(), original);
+        }
+    }
+    #[test]
+    fn journal_is_atomic_and_prevents_rebaseline() {
+        let path = dir("journal");
+        let mut s = Store::open(&path, "id", "boot", true).unwrap();
+        s.initialize(|| vec![sample()]).unwrap();
+        s.save(Kind::Profile, &[sample()]).unwrap();
+        let mut bad = sample();
+        bad.path = "/sys/../data/test".into();
+        assert!(s.save(Kind::Profile, &[bad]).is_err());
+        assert!(s.save(Kind::Profile, &[sample(), sample()]).is_err());
+        assert_eq!(s.load(Kind::Profile).unwrap().unwrap().1, vec![sample()]);
+        drop(s);
+        fs::remove_file(path.join("baseline")).unwrap();
+        assert!(Store::open(&path, "id", "boot", true).is_err());
+    }
+}
