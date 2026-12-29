@@ -1,6 +1,7 @@
 mod aggressive;
 mod amature;
 mod balance;
+mod charge;
 mod chip;
 mod daemon;
 mod ops;

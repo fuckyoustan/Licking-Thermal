@@ -102,7 +102,7 @@ impl Entry {
             Op::Charge => {
                 field(&self.value)
                     && field(&self.guard)
-                    && (p.starts_with("/sys/devices/") || p.starts_with("/sys/kernel/"))
+                    && crate::charge::valid(self)
             }
         }
     }
