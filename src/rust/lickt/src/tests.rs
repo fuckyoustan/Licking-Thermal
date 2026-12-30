@@ -270,3 +270,95 @@ fn mounts_are_found_through_a_symlinked_directory() {
     );
     assert_eq!(env.mount_depth("/vendor/lib/libthermal.so"), 1);
 }
+
+#[test]
+fn hal_files_are_covered_before_the_service_is_stopped() {
+    let env = fake("order");
+    put(&env, "/vendor/lib64/libthermal.so", "x");
+    put(
+        &env,
+        "/vendor/etc/init/a.rc",
+        "service thermal-hal /vendor/bin/hw/t\n",
+    );
+    let backup = Backup::capture(&env, Chip::MediaTek);
+    tweaks::apply(&env, Chip::MediaTek, &aggressive(true), &backup);
+    let calls = env.calls();
+    let at = |needle: &str| calls.iter().position(|c| c.contains(needle)).unwrap();
+    assert!(at("libthermal.so") < at("setprop ctl.stop thermal-hal"));
+}
+
+#[test]
+fn a_service_is_matched_by_its_binary_path_and_stopped_even_if_idle() {
+    let env = fake("hal-path");
+    put(
+        &env,
+        "/vendor/etc/init/a.rc",
+        "service vendor.hal-2-0 /vendor/bin/hw/android.hardware.thermal@2.0-service.mtk\n",
+    );
+    let backup = Backup::capture(&env, Chip::MediaTek);
+    tweaks::apply(&env, Chip::MediaTek, &aggressive(false), &backup);
+    tweaks::restore(&env, Chip::MediaTek, &backup, None);
+    let calls = env.calls().join("\n");
+    assert!(calls.contains("setprop ctl.stop vendor.hal-2-0"));
+    assert!(!calls.contains("setprop ctl.start vendor.hal-2-0"));
+}
+
+#[test]
+fn description_and_notification_carry_the_v15_emoji() {
+    let env = fake("emoji");
+    let prop = "/data/adb/modules/LickingT/module.prop";
+    put(&env, prop, "description=Lick it\n");
+    crate::status::publish(&env, true);
+    assert_eq!(get(&env, prop), "description=[ ✨ Running ] Lick it");
+    crate::status::publish(&env, false);
+    assert_eq!(get(&env, prop), "description=[ 😴 Balance Mode ] Lick it");
+    crate::status::notify(&env, "Tag", &crate::status::applied(true, "com.a"));
+    let call = env.calls().pop().unwrap();
+    assert!(call.contains("'Licking Thermal 💦' 'Tag' '🚀 Aggressive mode Apply for com.a'"));
+}
+
+#[test]
+fn screen_is_off_only_after_the_backlight_has_been_seen_on() {
+    let env = fake("screen");
+    let node = "/sys/class/backlight/panel/brightness";
+    put(&env, node, "0");
+    let mut screen = crate::monitor::Screen::find(&env);
+    // A node that never leaves zero is not wired to the panel.
+    assert!(!screen.is_off(&env));
+    put(&env, node, "800");
+    assert!(!screen.is_off(&env));
+    put(&env, node, "0");
+    assert!(screen.is_off(&env));
+}
+
+#[test]
+fn apply_and_restore_do_not_query_the_manufacturer_again() {
+    let env = fake("xiaomi").reply("getprop ro.product.manufacturer", "Xiaomi");
+    let backup = Backup::capture(&env, Chip::Qualcomm);
+    let before = env.calls().len();
+    tweaks::apply(&env, Chip::Qualcomm, &aggressive(false), &backup);
+    tweaks::restore(&env, Chip::Qualcomm, &backup, None);
+    assert!(backup.xiaomi);
+    assert!(!env.calls()[before..]
+        .iter()
+        .any(|c| c.starts_with("getprop")));
+}
+
+/// Needs a private mount namespace: `unshare -m cargo test -- --ignored`.
+#[test]
+#[ignore]
+fn real_bind_and_unbind_use_the_kernel() {
+    let dir = std::env::temp_dir().join(format!("lickt-real-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let (source, target) = (dir.join("src"), dir.join("dst"));
+    fs::write(&source, "empty").unwrap();
+    fs::write(&target, "stock").unwrap();
+    let env = Env::real();
+    let targets = [target.display().to_string()];
+    env.bind_all(&source, &targets);
+    env.bind_all(&source, &targets);
+    assert_eq!(env.mount_depth(&targets[0]), 1);
+    assert_eq!(fs::read_to_string(&target).unwrap(), "empty");
+    env.unbind_all(&targets);
+    assert_eq!(fs::read_to_string(&target).unwrap(), "stock");
+}

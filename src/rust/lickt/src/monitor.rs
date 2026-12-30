@@ -18,6 +18,32 @@ pub fn recents(env: &Env) -> Option<Vec<String>> {
     parse_recents(&env.run("dumpsys", &["activity", "recents"]))
 }
 
+/// Screen state from the backlight nodes, read without spawning a process.
+pub struct Screen {
+    nodes: Vec<String>,
+    seen_on: bool,
+}
+
+impl Screen {
+    pub fn find(env: &Env) -> Self {
+        let mut nodes = env.glob("/sys/class/backlight/*/brightness");
+        nodes.extend(env.glob("/sys/class/leds/lcd-backlight/brightness"));
+        Screen {
+            nodes,
+            seen_on: false,
+        }
+    }
+
+    pub fn is_off(&mut self, env: &Env) -> bool {
+        let lit = self
+            .nodes
+            .iter()
+            .any(|n| env.read(n).is_some_and(|v| v != "0"));
+        self.seen_on |= lit;
+        self.seen_on && !lit
+    }
+}
+
 /// Reports a new target only after two equal polls, so fast app switches apply nothing.
 #[derive(Default)]
 pub struct Decider {

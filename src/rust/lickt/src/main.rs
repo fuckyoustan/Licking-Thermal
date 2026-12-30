@@ -3,6 +3,7 @@ mod charge;
 mod chip;
 mod config;
 mod monitor;
+mod status;
 mod sys;
 #[cfg(test)]
 mod tests;
@@ -54,44 +55,6 @@ fn log(message: &str) {
     }
 }
 
-fn notify(env: &Env, text: &str) {
-    let cmd = format!("cmd notification post -S bigtext -t 'Licking Thermal' lickt '{text}'");
-    env.run("su", &["-lp", "2000", "-c", &cmd]);
-}
-
-fn publish(active: bool) {
-    let _ = fs::write(
-        format!("{DIR}/CurrentState"),
-        if active { "Horny" } else { "NotHorny" },
-    );
-    let prop = format!("{DIR}/module.prop");
-    let Ok(text) = fs::read_to_string(&prop) else {
-        return;
-    };
-    let status = if active {
-        "[ Running ]"
-    } else {
-        "[ Balance Mode ]"
-    };
-    let out: String = text
-        .lines()
-        .map(|l| match l.strip_prefix("description=") {
-            Some(d) => {
-                let d = d
-                    .split_once("] ")
-                    .filter(|_| d.starts_with('['))
-                    .map_or(d, |(_, rest)| rest);
-                format!("description={status} {d}\n")
-            }
-            None => format!("{l}\n"),
-        })
-        .collect();
-    let tmp = format!("{prop}.tmp");
-    if fs::write(&tmp, out).is_ok() {
-        let _ = fs::rename(tmp, prop);
-    }
-}
-
 fn block_queues(env: &Env) {
     for file in ["iostats", "rotational", "add_random", "iosched/slice_idle"] {
         for p in env.glob(&format!("/sys/block/*/queue/{file}")) {
@@ -125,7 +88,7 @@ fn daemon(env: &Env) {
     if backup.reused && was_active {
         tweaks::restore(env, chip, &backup, Config::load(env).policy.as_deref());
     }
-    publish(false);
+    status::publish(env, false);
     block_queues(env);
 
     let config = Config::load(env);
@@ -138,6 +101,7 @@ fn daemon(env: &Env) {
     charge::disable(env);
 
     let mut decider = Decider::default();
+    let mut screen = monitor::Screen::find(env);
     let mut wanted: Option<Profile> = None;
     let mut name = String::new();
     let mut charging = false;
@@ -147,6 +111,8 @@ fn daemon(env: &Env) {
         if config.static_mode {
             wanted = Some(config.global_profile());
             name = "static mode".into();
+        } else if screen.is_off(env) {
+            // Nothing can change the app list with the screen off.
         } else if let Some(recent) = monitor::recents(env) {
             // A failed read keeps the last answer instead of dropping the profile.
             let game = config.first_game(&recent);
@@ -171,15 +137,15 @@ fn daemon(env: &Env) {
                     } else {
                         "Amature"
                     };
-                    notify(env, &format!("{level} mode for {name}"));
+                    status::notify(env, "Tag", &status::applied(p.aggressive, &name));
                     log(&format!("{level} applied for {name}"));
                 }
                 None => {
-                    notify(env, "Normal mode");
+                    status::notify(env, "Tag", status::NORMAL);
                     log("normal mode restored");
                 }
             }
-            publish(change.is_some());
+            status::publish(env, change.is_some());
         }
 
         let plugged = config.fast_charge
@@ -191,8 +157,10 @@ fn daemon(env: &Env) {
         if plugged != charging {
             if plugged {
                 charge::enable(env);
+                status::notify(env, "FastCharge", status::CHARGE_ON);
             } else {
                 charge::disable(env);
+                status::notify(env, "FastCharge", status::CHARGE_OFF);
             }
             charging = plugged;
             log(if plugged {

@@ -1,5 +1,5 @@
 use crate::backup::Backup;
-use crate::chip::{self, Chip};
+use crate::chip::Chip;
 use crate::config::{Profile, DIR};
 use crate::sys::Env;
 
@@ -127,14 +127,16 @@ pub fn mode_paths(env: &Env, chip: Chip) -> Vec<String> {
     paths
 }
 
-/// Init services with "thermal" in their name.
+/// Init services whose name or binary path mentions "thermal".
 pub fn thermal_services(env: &Env) -> Vec<String> {
-    let mut names: Vec<String> = ["/system", "/system_ext", "/vendor", "/odm", "/product"]
+    let mut names: Vec<String> = env
+        .glob("/*/etc/init")
         .iter()
-        .flat_map(|root| env.walk(&format!("{root}/etc/init"), &|n| n.ends_with(".rc")))
+        .flat_map(|dir| env.walk(dir, &|_| true))
         .filter_map(|rc| env.read(&rc))
         .flat_map(|text| {
             text.lines()
+                .filter(|l| l.to_lowercase().contains("thermal"))
                 .filter_map(|l| {
                     l.strip_prefix("service ")?
                         .split_whitespace()
@@ -143,7 +145,6 @@ pub fn thermal_services(env: &Env) -> Vec<String> {
                 })
                 .collect::<Vec<_>>()
         })
-        .filter(|name| name.to_lowercase().contains("thermal"))
         .collect();
     names.sort();
     names.dedup();
@@ -251,8 +252,8 @@ pub fn apply(env: &Env, chip: Chip, profile: &Profile, backup: &Backup) {
         }
     }
 
-    // Services go down before their libraries are covered.
-    let xiaomi = chip::is_xiaomi(env);
+    // Keep this order. A HAL restarted after ctl.stop must find its files already covered.
+    let xiaomi = backup.xiaomi;
     if xiaomi {
         if backup.joyose {
             env.run(
@@ -271,19 +272,16 @@ pub fn apply(env: &Env, chip: Chip, profile: &Profile, backup: &Backup) {
             mqs(env, "stop", s);
         }
     }
+    if profile.disable_hal {
+        let empty = env.path(&format!("{DIR}/FuckingThermal"));
+        let _ = std::fs::write(&empty, "");
+        env.bind_all(&empty, &backup.hal_files);
+    }
     if profile.aggressive {
         for s in &backup.services {
             env.run("setprop", &["ctl.stop", s]);
         }
     }
-    if profile.disable_hal {
-        let empty = env.path(&format!("{DIR}/FuckingThermal"));
-        let _ = std::fs::write(&empty, "");
-        for target in &backup.hal_files {
-            env.bind(&empty, target);
-        }
-    }
-
     if profile.kill_zone {
         for p in env.walk(THERMAL, &|_| true) {
             env.chmod(&p, 0);
@@ -297,9 +295,7 @@ pub fn apply(env: &Env, chip: Chip, profile: &Profile, backup: &Backup) {
         }
         let fake = env.path(&format!("{DIR}/FuckTemp"));
         let _ = std::fs::write(&fake, "30000");
-        for p in env.glob(&format!("{THERMAL}/thermal_zone*/temp")) {
-            env.bind(&fake, &p);
-        }
+        env.bind_all(&fake, &env.glob(&format!("{THERMAL}/thermal_zone*/temp")));
     }
 
     for p in env.glob("/sys/devices/system/cpu/cpu*/online") {
@@ -311,12 +307,8 @@ pub fn apply(env: &Env, chip: Chip, profile: &Profile, backup: &Backup) {
 
 /// Returns the system to the backed-up state. Safe to call more than once.
 pub fn restore(env: &Env, chip: Chip, backup: &Backup, policy: Option<&str>) {
-    for p in env.glob(&format!("{THERMAL}/thermal_zone*/temp")) {
-        env.unbind(&p);
-    }
-    for target in &backup.hal_files {
-        env.unbind(target);
-    }
+    env.unbind_all(&env.glob(&format!("{THERMAL}/thermal_zone*/temp")));
+    env.unbind_all(&backup.hal_files);
     for (path, value) in &backup.values {
         // Panic settings belong to their own switch, not to the game profile.
         if !is_panic_setting(path) {
@@ -349,8 +341,8 @@ pub fn restore(env: &Env, chip: Chip, backup: &Backup, policy: Option<&str>) {
     }
     env.run("cmd", &["thermalservice", "reset"]);
 
-    let xiaomi = chip::is_xiaomi(env);
-    for s in &backup.services {
+    let xiaomi = backup.xiaomi;
+    for s in &backup.running {
         if xiaomi {
             mqs(env, "start", s);
         }

@@ -1,4 +1,4 @@
-use crate::chip::Chip;
+use crate::chip::{self, Chip};
 use crate::config::DIR;
 use crate::sys::Env;
 use crate::tweaks;
@@ -13,8 +13,11 @@ pub struct Backup {
     pub values: Vec<(String, String)>,
     pub modes: Vec<(String, u32)>,
     pub services: Vec<String>,
+    /// The ones running at boot. Only these are started again.
+    pub running: Vec<String>,
     pub hal_files: Vec<String>,
     pub joyose: bool,
+    pub xiaomi: bool,
 }
 
 impl Backup {
@@ -37,12 +40,16 @@ impl Backup {
                 b.modes.push((path, m));
             }
         }
-        b.services = tweaks::thermal_services(env)
-            .into_iter()
+        b.services = tweaks::thermal_services(env);
+        b.running = b
+            .services
+            .iter()
             .filter(|s| env.run("getprop", &[&format!("init.svc.{s}")]) == "running")
+            .cloned()
             .collect();
         b.hal_files = tweaks::hal_files(env);
         b.joyose = tweaks::has_joyose(env);
+        b.xiaomi = chip::is_xiaomi(env);
         b
     }
 
@@ -73,8 +80,10 @@ impl Backup {
                     .modes
                     .extend(u32::from_str_radix(m, 8).ok().map(|m| (p.into(), m))),
                 ["service", s] => b.services.push(s.into()),
+                ["running", s] => b.running.push(s.into()),
                 ["hal", p] => b.hal_files.push(p.into()),
                 ["joyose", v] => b.joyose = v == "1",
+                ["xiaomi", v] => b.xiaomi = v == "1",
                 _ => {}
             }
         }
@@ -94,8 +103,10 @@ impl Backup {
                 .map(|(p, m)| format!("mode\t{p}\t{m:o}\n")),
         );
         out.extend(self.services.iter().map(|s| format!("service\t{s}\n")));
+        out.extend(self.running.iter().map(|s| format!("running\t{s}\n")));
         out.extend(self.hal_files.iter().map(|p| format!("hal\t{p}\n")));
         out.push_str(&format!("joyose\t{}\n", u8::from(self.joyose)));
+        out.push_str(&format!("xiaomi\t{}\n", u8::from(self.xiaomi)));
         let _ = std::fs::create_dir_all(env.path(DIR));
         let tmp = env.path(&format!("{FILE}.tmp"));
         if std::fs::write(&tmp, out).is_ok() {

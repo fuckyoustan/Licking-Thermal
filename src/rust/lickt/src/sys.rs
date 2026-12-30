@@ -150,40 +150,96 @@ impl Env {
         out
     }
 
-    /// Number of mounts stacked on `p`.
-    pub fn mount_depth(&self, p: &str) -> usize {
-        // mountinfo lists resolved paths, and /vendor is a symlink on some devices.
+    /// Mount count per mount point, from a single read of mountinfo.
+    fn mounts(&self) -> HashMap<String, usize> {
+        let mut count = HashMap::new();
+        let info = self.read("/proc/self/mountinfo").unwrap_or_default();
+        for point in info.lines().filter_map(|l| l.split(' ').nth(4)) {
+            *count.entry(point.to_string()).or_insert(0) += 1;
+        }
+        count
+    }
+
+    /// mountinfo lists resolved paths, and /vendor is a symlink on some devices.
+    fn resolved(&self, p: &str) -> String {
         let full = self.path(p);
-        let target = fs::canonicalize(&full)
+        fs::canonicalize(&full)
             .unwrap_or(full)
             .display()
-            .to_string();
-        self.read("/proc/self/mountinfo").map_or(0, |m| {
-            m.lines()
-                .filter(|l| l.split(' ').nth(4) == Some(target.as_str()))
-                .count()
-        })
+            .to_string()
     }
 
-    /// Bind-mounts `source` over `target` once, however often it is called.
-    pub fn bind(&self, source: &Path, target: &str) {
-        if self.mount_depth(target) == 0 {
-            let t = self.path(target);
-            self.run(
-                "mount",
-                &[
-                    "--bind",
-                    &source.display().to_string(),
-                    &t.display().to_string(),
-                ],
-            );
+    #[cfg(test)]
+    pub fn mount_depth(&self, p: &str) -> usize {
+        self.mounts().get(&self.resolved(p)).copied().unwrap_or(0)
+    }
+
+    /// Bind-mounts `source` over each target that is not mounted yet.
+    pub fn bind_all(&self, source: &Path, targets: &[String]) {
+        let mounted = self.mounts();
+        for target in targets.iter().map(|t| self.resolved(t)) {
+            if mounted.contains_key(&target) {
+                continue;
+            }
+            if self.fake {
+                self.run("mount", &["--bind", &source.display().to_string(), &target]);
+            } else {
+                kernel::bind(source, &target);
+            }
         }
     }
 
-    pub fn unbind(&self, target: &str) {
-        let t = self.path(target).display().to_string();
-        for _ in 0..self.mount_depth(target) {
-            self.run("umount", &[&t]);
+    /// Removes every mount stacked on each target.
+    pub fn unbind_all(&self, targets: &[String]) {
+        let mounted = self.mounts();
+        for target in targets.iter().map(|t| self.resolved(t)) {
+            for _ in 0..mounted.get(&target).copied().unwrap_or(0) {
+                if self.fake {
+                    self.run("umount", &[&target]);
+                } else {
+                    kernel::unbind(&target);
+                }
+            }
         }
+    }
+}
+
+/// Direct syscalls: spawning `mount` once per thermal file is slow.
+mod kernel {
+    use std::ffi::{c_char, c_int, c_ulong, c_void, CString};
+    use std::os::unix::ffi::OsStrExt;
+    use std::path::Path;
+    use std::ptr::null;
+
+    const MS_BIND: c_ulong = 4096;
+
+    extern "C" {
+        fn mount(
+            src: *const c_char,
+            dst: *const c_char,
+            fs: *const c_char,
+            flags: c_ulong,
+            data: *const c_void,
+        ) -> c_int;
+        fn umount(target: *const c_char) -> c_int;
+    }
+
+    pub fn bind(source: &Path, target: &str) {
+        let (Ok(src), Ok(dst)) = (
+            CString::new(source.as_os_str().as_bytes()),
+            CString::new(target),
+        ) else {
+            return;
+        };
+        // SAFETY: both pointers are NUL-terminated strings that outlive the call.
+        unsafe { mount(src.as_ptr(), dst.as_ptr(), null(), MS_BIND, null()) };
+    }
+
+    pub fn unbind(target: &str) {
+        let Ok(dst) = CString::new(target) else {
+            return;
+        };
+        // SAFETY: the pointer is a NUL-terminated string that outlives the call.
+        unsafe { umount(dst.as_ptr()) };
     }
 }
