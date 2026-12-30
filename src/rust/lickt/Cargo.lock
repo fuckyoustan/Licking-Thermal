@@ -3,5 +3,5 @@
 version = 4
 
 [[package]]
-name = "licking-thermal"
+name = "lickt"
 version = "16.0.0"

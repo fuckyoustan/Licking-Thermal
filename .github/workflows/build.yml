@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  BIN_DIR: src/rust/licking-thermal
+  BIN_DIR: src/rust/lickt
 
 jobs:
   build:
@@ -57,6 +57,9 @@ jobs:
           ndk-version: r26d
           add-to-path: false
 
+      - name: Test
+        run: cargo test --manifest-path "$BIN_DIR/Cargo.toml"
+
       - name: Build arm64-v8a
         env:
           NDK: ${{ steps.ndk.outputs.ndk-path }}
@@ -76,16 +79,11 @@ jobs:
         run: |
           set -euo pipefail
           STAGE="$(mktemp -d)"
-          mkdir -p "$STAGE/META-INF" "$STAGE/webroot" "$STAGE/PornArchive" "$STAGE/system/bin"
-          cp -a src/META-INF/. "$STAGE/META-INF/"
+          mkdir -p "$STAGE/bin"
+          cp -a src/META-INF src/webroot src/PornArchive "$STAGE/"
           cp src/service.sh src/customize.sh src/uninstall.sh src/module.prop "$STAGE/"
-          cp -a src/webroot/. "$STAGE/webroot/"
-          cp src/PornArchive/PornCategories.txt "$STAGE/PornArchive/"
-          [ -f banner.jpg ] && cp banner.jpg "$STAGE/webroot/assets/banner.jpg"
-          cp "$BIN_DIR/target/aarch64-linux-android/release/LickT" "$STAGE/system/bin/LickT-arm64"
-          cp "$BIN_DIR/target/armv7-linux-androideabi/release/LickT" "$STAGE/system/bin/LickT-arm"
-          chmod 0755 "$STAGE/system/bin/LickT-arm64" "$STAGE/system/bin/LickT-arm"
-          ( cd "$STAGE/system/bin" && sha256sum LickT-arm64 > LickT-arm64.sha256 && sha256sum LickT-arm > LickT-arm.sha256 )
+          cp "$BIN_DIR/target/aarch64-linux-android/release/lickt" "$STAGE/bin/lickt-arm64"
+          cp "$BIN_DIR/target/armv7-linux-androideabi/release/lickt" "$STAGE/bin/lickt-arm"
           ( cd "$STAGE" && zip -qr9 "$GITHUB_WORKSPACE/LickingT.zip" . )
           ls -lh "$GITHUB_WORKSPACE/LickingT.zip"
 

@@ -1,17 +1,7 @@
-if [ -f "$INFO" ]; then
-  while IFS= read -r LINE; do
-    case "$LINE" in
-      *~) continue ;;
-    esac
-    if [ -f "${LINE}~" ]; then
-      mv -f "${LINE}~" "$LINE"
-    else
-      rm -f "$LINE"
-      while true; do
-        LINE=$(dirname "$LINE")
-        [ "$(ls -A "$LINE" 2>/dev/null)" ] && break 1 || rm -rf "$LINE"
-      done
-    fi
-  done < "$INFO"
-  rm -f "$INFO"
-fi
+#!/system/bin/sh
+
+# Reboot already dropped the tweaks and mounts; only the removed package persists.
+(
+  until [ "$(getprop sys.boot_completed)" = "1" ]; do sleep 5; done
+  cmd package install-existing com.xiaomi.joyose
+) >/dev/null 2>&1 &
