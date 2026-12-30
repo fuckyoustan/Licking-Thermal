@@ -1,4 +1,12 @@
 #!/system/bin/sh
+# Licking Thermal service wrapper.
+# All logic lives inside the compiled binary; this script only keeps the
+# module entry point alive so the WebUI can find it via pgrep.
 
-MODDIR=${0%/*}
-exec "$MODDIR/bin/lickt" daemon
+MODPATH=/data/adb/modules/LickingT
+BIN=/system/bin/LickT
+
+[ -x "$BIN" ] || BIN="$MODPATH/system/bin/LickT"
+[ -x "$BIN" ] || exit 1
+
+"$BIN" daemon

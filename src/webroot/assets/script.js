@@ -346,7 +346,7 @@ const CONFIG_FILE_PATH = "/data/adb/modules/LickingT/thermal.conf";
 const PORN_ARCHIVE_PATH = "/data/adb/modules/LickingT/PornArchive/PornCategories.txt";
 const APP_CONFIGS_PATH = "/data/adb/modules/LickingT/AppConfigs.txt";
 const STATUS_FILE_PATH = "/data/adb/modules/LickingT/CurrentState";
-const DAEMON_BIN = "/data/adb/modules/LickingT/bin/lickt";
+const DAEMON_BIN = "/data/adb/modules/LickingT/system/bin/LickT";
 
 /* === I18N (TRANSLATION) === */
 let currentTranslations = {};
@@ -370,7 +370,7 @@ const infoContentFallback = {
   aggressive: { title: "Aggressive Mode", text: "Highly recommended for a performance boost." },
   modeOptions: { title: "Operation Mode", text: "Auto: Selected apps only.\nStatic: Always on." },
   zonePolicy: { title: "Thermal Policy", text: "Sets how the system reacts to temps." },
-  thermalZone: { title: "Thermal Zone", text: "Disable: Disable thermal zone spoofing.\nSpoof to 30°C: Spoof thermal zone temperature to 30°C." },
+  thermalZone: { title: "Thermal Zone", text: "Kill Thermal Zone: Kill all thermal zones.\nSpoof to 30°C: Spoof thermal zone temperature to 30°C." },
   kernelPanic: { title: "Disable Kernel Panic", text: "Prevents random reboots by ignoring minor system crashes. Useful for fixing stability issues." },
   fastCharge: { title: "Fast Charge", text: "Turns off some temperature sensors to force maximum charging speed." },
   disableHal: { title: "Disable Thermal HAL", text: "Stops hardware thermal services. Only available when Aggressive Mode is ON. Uses bind mounts." }
@@ -496,7 +496,7 @@ async function updateBannerIndicators() {
   } catch(e) {}
 
   try {
-    const pid = await exec(`pgrep -f "bin/lickt daemon" || echo ""`);
+    const pid = await exec(`pgrep -f "[L]ickT daemon" || echo ""`);
     pidEl.innerText = pid.trim() ? `PID: ${pid.trim()}` : "PID: NULL";
   } catch(e) {}
 }
@@ -549,6 +549,55 @@ async function setConfigValue(key, value) {
 function setRowVisible(rowId, visible) {
   const row = document.getElementById(rowId);
   if (row) row.style.display = visible ? '' : 'none';
+}
+
+/* Tandai tile terakhir yang benar-benar tampil di tiap .m-card (termasuk baris
+   di dalam .m-pref-group) agar sudut bawah kartu selalu membulat meski ada
+   baris tersembunyi di bawahnya. */
+function refreshCardCorners() {
+  const isShown = (el) => getComputedStyle(el).display !== 'none';
+  document.querySelectorAll('.m-card').forEach((card) => {
+    card.querySelectorAll('.m-card-last').forEach((el) => el.classList.remove('m-card-last'));
+    let last = null;
+    Array.from(card.children).forEach((child) => {
+      if (!isShown(child)) return;
+      if (child.classList.contains('m-pref-group')) {
+        Array.from(child.children).forEach((row) => {
+          if (isShown(row)) last = row;
+        });
+      } else {
+        last = child;
+      }
+    });
+    if (last) last.classList.add('m-card-last');
+  });
+}
+
+function observeCardCorners() {
+  refreshCardCorners();
+  let pending = false;
+  const schedule = () => {
+    if (pending) return;
+    pending = true;
+    requestAnimationFrame(() => {
+      pending = false;
+      refreshCardCorners();
+    });
+  };
+  const observer = new MutationObserver((muts) => {
+    for (const m of muts) {
+      if (m.type === 'childList' || m.attributeName === 'style' || m.attributeName === 'hidden') {
+        schedule();
+        break;
+      }
+    }
+  });
+  observer.observe(document.body, {
+    subtree: true,
+    childList: true,
+    attributes: true,
+    attributeFilter: ['style', 'hidden'],
+  });
 }
 
 
@@ -1209,6 +1258,7 @@ function applyBlurState(enabled, mode) {
 async function init() {
   const savedLang = localStorage.getItem('licking_lang') || 'en';
   loadLanguage(savedLang);
+  observeCardCorners();
 
   /* --- komponen dropdown miuix --- */
   dropdowns['mode-select'] = new MiuixDropdown('mode-select', async (value) => {
@@ -1249,7 +1299,7 @@ async function init() {
     appConfigs[currentEditingPkg].zone = value;
     appConfigs[currentEditingPkg].isCustomized = true;
     await saveAppConfigs();
-    const zoneText = value === '1' ? 'Disable' : 'Spoof to 30°C';
+    const zoneText = value === '1' ? 'Kill Thermal Zone' : 'Spoof to 30°C';
     toast(`Thermal Zone: ${zoneText}`);
     setRowVisible('as-policy-row-wrapper', value !== "1");
   });
@@ -1334,7 +1384,6 @@ async function init() {
   /* --- switch konfigurasi global --- */
   document.getElementById("panic-switch")?.addEventListener('change', async (e) => {
     const isDisablePanic = e.target.checked;
-
     try {
       await exec(`${DAEMON_BIN} panic ${isDisablePanic ? 'on' : 'off'}`);
       await setConfigValue("DISABLE_PANIC", isDisablePanic ? "1" : "0");

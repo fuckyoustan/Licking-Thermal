@@ -96,7 +96,7 @@
     },
     "thermalZone": {
       "title": "サーマルゾーン",
-      "text": "Kill thermal zone: サーマルゾーンの偽装を無効にします。\nSpoof to 30°C: サーマルゾーンの温度を30°Cに偽装します。"
+      "text": "Kill Thermal Zone: すべてのサーマルゾーンを無効にします。\nSpoof to 30°C: サーマルゾーンの温度を30°Cに偽装します。"
     },
     "disableHal": {
       "title": "サーマルHALを無効化",
