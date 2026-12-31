@@ -346,7 +346,7 @@ const CONFIG_FILE_PATH = "/data/adb/modules/LickingT/thermal.conf";
 const PORN_ARCHIVE_PATH = "/data/adb/modules/LickingT/PornArchive/PornCategories.txt";
 const APP_CONFIGS_PATH = "/data/adb/modules/LickingT/AppConfigs.txt";
 const STATUS_FILE_PATH = "/data/adb/modules/LickingT/CurrentState";
-const SERVICE_FILE_PATH = "/data/adb/modules/LickingT/service.sh";
+const DAEMON_BIN = "/data/adb/modules/LickingT/system/bin/LickT";
 
 /* === I18N (TRANSLATION) === */
 let currentTranslations = {};
@@ -496,7 +496,7 @@ async function updateBannerIndicators() {
   } catch(e) {}
 
   try {
-    const pid = await exec(`pgrep -f ${SERVICE_FILE_PATH} || echo ""`);
+    const pid = await exec(`pgrep -f "[L]ickT daemon" || echo ""`);
     pidEl.innerText = pid.trim() ? `PID: ${pid.trim()}` : "PID: NULL";
   } catch(e) {}
 }
@@ -1287,8 +1287,7 @@ async function init() {
   dropdowns['policy-select'] = new MiuixDropdown('policy-select', async (value) => {
     if(!value) return;
     try {
-      await exec(`for z in /sys/class/thermal/thermal_zone*; do chmod 644 "$z/policy"; echo "${value}" > "$z/policy"; done`);
-      await exec(`echo "${value}" > /data/adb/modules/LickingT/zpolicy`);
+      await exec(`${DAEMON_BIN} policy '${value}'`);
       toast(currentTranslations.toastSaved || `Policy saved and updated`);
     } catch(err) {
       toast(`Failed: ${err.message}`);
@@ -1385,28 +1384,8 @@ async function init() {
   /* --- switch konfigurasi global --- */
   document.getElementById("panic-switch")?.addEventListener('change', async (e) => {
     const isDisablePanic = e.target.checked;
-    const val = isDisablePanic ? "0" : "1";
-    const printkVal = isDisablePanic ? "0 0 0 0" : "1 1 1 1";
-    const devkmsgVal = isDisablePanic ? "off" : "on";
-
-    const panicScript = `
-      (
-      write_val() {
-          [ -f "$1" ] && { chmod +w "$1" 2>/dev/null; echo "$2" > "$1" 2>/dev/null; }
-      }
-
-      IONICE=""; command -v ionice >/dev/null 2>&1 && IONICE="ionice -c3"
-      nice -n 19 $IONICE find /proc/sys/ /sys/ \\( -name '*panic*' -o -name 'exception-trace' -o -name 'sched_schedstats' -o -name 'tracing_on' -o -name 'log_ecn_error' -o -name 'snapshot_crashdumper' -o -name 'use_spi_crc' \\) 2>/dev/null | while read -r path; do
-          write_val "$path" "${val}"
-      done
-
-      write_val "/proc/sys/kernel/printk" "${printkVal}"
-      write_val "/proc/sys/kernel/printk_devkmsg" "${devkmsgVal}"
-      ) >/dev/null 2>&1 &
-    `;
-
     try {
-      await exec(panicScript);
+      await exec(`${DAEMON_BIN} panic ${isDisablePanic ? 'on' : 'off'}`);
       await setConfigValue("DISABLE_PANIC", isDisablePanic ? "1" : "0");
     } catch (err) {
       toast(`Failed: ${err.message}`);
