@@ -1,4 +1,5 @@
 use crate::sys::Env;
+use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 
 pub const DIR: &str = "/data/adb/modules/LickingT";
@@ -9,6 +10,10 @@ macro_rules! data {
         concat!("/data/adb/.config/LickingT/", $file)
     };
 }
+pub const CONF: &str = data!("thermal.conf");
+pub const ZPOLICY: &str = data!("zpolicy");
+pub const APPS: &str = data!("gamelist/AppConfigs.json");
+pub const GAMES: &str = data!("gamelist/PornCategories.txt");
 pub const LOG: &str = data!("debug/LickT.log");
 pub const STATE: &str = data!("API/CurrentState");
 pub const ORIGINALS: &str = data!("originals.backup");
@@ -45,32 +50,22 @@ impl Config {
         let text = |s: &str| (!s.trim().is_empty()).then(|| s.trim().to_string());
         let global = (on("HAL"), on("ZONE"), on("AggHal"));
         let policy = text(zpolicy);
-        let apps = app_configs
-            .lines()
-            .filter_map(|line| {
-                let mut f = line.trim().split(':');
-                let pkg = f.next().filter(|p| !p.is_empty())?;
-                let mut flag = |default: bool| {
-                    f.next()
-                        .filter(|v| !v.is_empty())
-                        .map_or(default, |v| v == "1")
-                };
-                let aggressive = flag(global.0);
-                let own_policy = f.next().and_then(text).or_else(|| policy.clone());
-                let mut flag = |default: bool| {
-                    f.next()
-                        .filter(|v| !v.is_empty())
-                        .map_or(default, |v| v == "1")
-                };
-                let kill_zone = flag(global.1);
-                let hal = flag(global.2);
+        let entries: Map<String, Value> = serde_json::from_str(app_configs).unwrap_or_default();
+        let apps = entries
+            .into_iter()
+            .map(|(pkg, app)| {
+                let flag = |key: &str, default| app[key].as_bool().unwrap_or(default);
+                let aggressive = flag("aggressive", global.0);
                 let profile = Profile {
                     aggressive,
-                    kill_zone,
-                    disable_hal: aggressive && hal,
-                    policy: own_policy,
+                    kill_zone: flag("kill_zone", global.1),
+                    disable_hal: aggressive && flag("disable_hal", global.2),
+                    policy: app["policy"]
+                        .as_str()
+                        .and_then(text)
+                        .or_else(|| policy.clone()),
                 };
-                Some((pkg.to_string(), profile))
+                (pkg, profile)
             })
             .collect();
         Config {
@@ -87,13 +82,8 @@ impl Config {
     }
 
     pub fn load(env: &Env) -> Self {
-        let read = |name: &str| env.read(&format!("{DIR}/{name}")).unwrap_or_default();
-        Config::parse(
-            &read("thermal.conf"),
-            &read("AppConfigs.txt"),
-            &read("PornArchive/PornCategories.txt"),
-            &read("zpolicy"),
-        )
+        let read = |path: &str| env.read(path).unwrap_or_default();
+        Config::parse(&read(CONF), &read(APPS), &read(GAMES), &read(ZPOLICY))
     }
 
     pub fn global_profile(&self) -> Profile {

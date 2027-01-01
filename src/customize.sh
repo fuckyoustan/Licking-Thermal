@@ -112,6 +112,8 @@ rm -f "$MODPATH/system/bin/LickT-arm" "$MODPATH/system/bin/LickT-arm64" \
       "$MODPATH/system/bin/LickT-arm.sha256" "$MODPATH/system/bin/LickT-arm64.sha256"
 set_perm "$MODPATH/system/bin/LickT" 0 0 0755 || abort "! Failed to set binary permissions"
 ui_print " Installed    : /system/bin/LickT"
+"$MODPATH/system/bin/LickT" migrate /data/adb/modules/LickingT "$MODPATH" \
+    || ui_print "! Could not copy settings to /data/adb/.config/LickingT"
 sleep 0.3
 ui_print ""
 ui_print "======================================"

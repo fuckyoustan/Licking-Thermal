@@ -2,6 +2,7 @@ mod backup;
 mod charge;
 mod chip;
 mod config;
+mod migrate;
 mod monitor;
 mod report;
 mod status;
@@ -11,7 +12,7 @@ mod tests;
 mod tweaks;
 
 use backup::Backup;
-use config::{Config, Profile, DIR, LOG, STATE};
+use config::{Config, Profile, DIR, LOG, STATE, ZPOLICY};
 use monitor::Decider;
 use std::fs;
 use std::io::Write;
@@ -29,7 +30,8 @@ fn main() {
         ["daemon"] => daemon(&env),
         ["policy", name] => {
             tweaks::set_policy(&env, name);
-            let _ = fs::write(format!("{DIR}/zpolicy"), name);
+            env.create_parent(ZPOLICY);
+            let _ = fs::write(ZPOLICY, name);
         }
         ["panic", state @ ("on" | "off")] => match Backup::load(&env) {
             // "on" means the "disable kernel panic" switch is on.
@@ -40,7 +42,14 @@ fn main() {
             Ok(path) => println!("{path}"),
             Err(e) => fail(&e.to_string()),
         },
-        _ => fail("usage: lickt daemon | policy <name> | panic on|off | report"),
+        ["migrate", old, new] => {
+            if let Err(e) = migrate::run(&env, old, new) {
+                fail(&e.to_string());
+            }
+        }
+        _ => fail(
+            "usage: lickt daemon | policy <name> | panic on|off | report | migrate <old> <new>",
+        ),
     }
 }
 

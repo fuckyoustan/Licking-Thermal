@@ -342,10 +342,11 @@ const io = {
 };
 /* ================== AKHIR LIBRARY KERNELSU (BUNDLED) ================== */
 
-const CONFIG_FILE_PATH = "/data/adb/modules/LickingT/thermal.conf";
-const PORN_ARCHIVE_PATH = "/data/adb/modules/LickingT/PornArchive/PornCategories.txt";
-const APP_CONFIGS_PATH = "/data/adb/modules/LickingT/AppConfigs.txt";
-const STATUS_FILE_PATH = "/data/adb/.config/LickingT/API/CurrentState";
+const CONFIG_DIR = "/data/adb/.config/LickingT";
+const CONFIG_FILE_PATH = `${CONFIG_DIR}/thermal.conf`;
+const PORN_ARCHIVE_PATH = `${CONFIG_DIR}/gamelist/PornCategories.txt`;
+const APP_CONFIGS_PATH = `${CONFIG_DIR}/gamelist/AppConfigs.json`;
+const STATUS_FILE_PATH = `${CONFIG_DIR}/API/CurrentState`;
 const DAEMON_BIN = "/data/adb/modules/LickingT/system/bin/LickT";
 
 /* === I18N (TRANSLATION) === */
@@ -531,6 +532,7 @@ async function loadDeviceInfo() {
 async function setConfigValue(key, value) {
   try {
     const cmd = `
+      mkdir -p "${CONFIG_DIR}";
       if [ ! -f "${CONFIG_FILE_PATH}" ]; then touch "${CONFIG_FILE_PATH}"; fi;
       if grep -q "^${key}=" "${CONFIG_FILE_PATH}"; then
         sed -i "s/^${key}=.*/${key}=${value}/" "${CONFIG_FILE_PATH}"
@@ -791,21 +793,29 @@ let activePackages = new Set();
 let appConfigs = {};
 let currentEditingPkg = null;
 
+/* Write through a temp file so the daemon never reads half a config. */
+async function writeConfigFile(path, text) {
+  const quoted = text.replace(/'/g, "'\\''");
+  await exec(`mkdir -p ${CONFIG_DIR}/gamelist && printf '%s\\n' '${quoted}' > ${path}.tmp && mv -f ${path}.tmp ${path}`);
+}
+
 async function saveAppConfigs() {
-  let customLines = [];
+  const custom = {};
   for (const pkg of activePackages) {
     const conf = appConfigs[pkg];
     if (conf && conf.isCustomized) {
-      customLines.push(`${pkg}:${conf.agg ? '1' : '0'}:${conf.policy}:${conf.zone || '1'}:${conf.aggHal ? '1' : '0'}`);
+      custom[pkg] = {
+        aggressive: !!conf.agg,
+        policy: conf.policy || '',
+        kill_zone: (conf.zone || '1') === '1',
+        disable_hal: !!conf.aggHal
+      };
     }
   }
 
-  const cleanCustomWrite = customLines.join('\n');
-  const cleanPornWrite = Array.from(activePackages).join('\n');
-
   try {
-    await exec(`printf %s '${cleanCustomWrite.replace(/'/g,"'\\''")}' > ${APP_CONFIGS_PATH}`);
-    await exec(`printf %s '${cleanPornWrite.replace(/'/g,"'\\''")}' > ${PORN_ARCHIVE_PATH}`);
+    await writeConfigFile(APP_CONFIGS_PATH, JSON.stringify(custom, null, 2));
+    await writeConfigFile(PORN_ARCHIVE_PATH, Array.from(activePackages).join('\n'));
   } catch (err) {
     toast(`Failed to save config: ${err.message}`);
   }
@@ -817,25 +827,18 @@ async function loadAppsData() {
     activePackages = new Set(content.split('\n').map(l => l.trim()).filter(Boolean));
 
     const configContent = await exec(`cat ${APP_CONFIGS_PATH} || true`);
-    configContent.split('\n').forEach(line => {
-      const parts = line.trim().split(':');
-      if (parts.length === 3) {
-        appConfigs[parts[0]] = {
-          agg: parts[1] === '1',
-          policy: parts[2],
-          zone: '1',
-          isCustomized: true
-        };
-      } else if (parts.length >= 4) {
-        appConfigs[parts[0]] = {
-          agg: parts[1] === '1',
-          policy: parts[2],
-          zone: parts[3],
-          aggHal: parts.length > 4 ? (parts[4] === '1') : false,
-          isCustomized: true
-        };
-      }
-    });
+    let saved = {};
+    try { saved = JSON.parse(configContent || '{}'); }
+    catch (e) { toast(`Failed: AppConfigs.json ${e.message}`); }
+    for (const [pkg, app] of Object.entries(saved)) {
+      appConfigs[pkg] = {
+        agg: !!app.aggressive,
+        policy: app.policy || '',
+        zone: app.kill_zone === false ? '0' : '1',
+        aggHal: !!app.disable_hal,
+        isCustomized: true
+      };
+    }
 
     const t = await exec("pm list packages -3");
     let thirdPartyPkgs = new Set();

@@ -186,7 +186,7 @@ fn a_change_needs_two_equal_polls_and_same_profile_is_ignored() {
 fn per_app_entry_overrides_global_config() {
     let cfg = Config::parse(
         "MODE=auto\nHAL=0\nZONE=1\nAggHal=0\n",
-        "com.a:1:step_wise:0:1\n",
+        r#"{"com.a":{"aggressive":true,"policy":"step_wise","kill_zone":false,"disable_hal":true}}"#,
         "com.a\ncom.b\n",
         "",
     );
@@ -482,7 +482,7 @@ fn report_gathers_logs_config_and_last_crash() {
     let env = fake("report")
         .reply("getprop ro.product.model", "Redmi Test")
         .reply("getprop sys.boot.reason", "kernel_panic");
-    put(&env, "/data/adb/modules/LickingT/thermal.conf", "MODE=auto");
+    put(&env, "/data/adb/.config/LickingT/thermal.conf", "MODE=auto");
     put(
         &env,
         "/data/adb/.config/LickingT/debug/LickT.log.old",
@@ -534,4 +534,82 @@ fn report_keeps_only_the_end_of_a_huge_crash_log() {
     put(&env, "/sys/fs/pstore/console-ramoops-0", &huge);
     let text = fs::read_to_string(env.path(&crate::report::save(&env).unwrap())).unwrap();
     assert!(text.contains("END") && !text.contains("START"));
+}
+
+const OLD: &str = "/data/adb/modules/LickingT";
+const NEW: &str = "/data/adb/modules_update/LickingT";
+const CFG: &str = "/data/adb/.config/LickingT";
+
+#[test]
+fn migration_converts_old_app_configs_and_keeps_settings() {
+    let env = fake("migrate");
+    put(&env, &format!("{OLD}/thermal.conf"), "MODE=static");
+    put(&env, &format!("{OLD}/zpolicy"), "step_wise");
+    put(
+        &env,
+        &format!("{OLD}/AppConfigs.txt"),
+        "com.a:1:step_wise:0:1\ncom.b:0:\n\n",
+    );
+    put(
+        &env,
+        &format!("{OLD}/PornArchive/PornCategories.txt"),
+        "com.manual\n",
+    );
+    put(
+        &env,
+        &format!("{NEW}/PornArchive/PornCategories.txt"),
+        "com.detected\n\n",
+    );
+
+    crate::migrate::run(&env, OLD, NEW).unwrap();
+
+    assert_eq!(get(&env, &format!("{CFG}/thermal.conf")), "MODE=static");
+    assert_eq!(get(&env, &format!("{CFG}/zpolicy")), "step_wise");
+    assert_eq!(
+        get(&env, &format!("{CFG}/gamelist/PornCategories.txt")),
+        "com.detected\ncom.manual"
+    );
+    let json: serde_json::Value =
+        serde_json::from_str(&get(&env, &format!("{CFG}/gamelist/AppConfigs.json"))).unwrap();
+    assert_eq!(
+        json,
+        serde_json::json!({
+            "com.a": {"aggressive": true, "policy": "step_wise", "kill_zone": false, "disable_hal": true},
+            "com.b": {"aggressive": false, "policy": ""},
+        })
+    );
+}
+
+#[test]
+fn a_later_update_does_not_overwrite_saved_settings() {
+    let env = fake("migrate-again");
+    put(&env, &format!("{CFG}/thermal.conf"), "MODE=auto");
+    put(&env, &format!("{CFG}/gamelist/AppConfigs.json"), "{}");
+    put(
+        &env,
+        &format!("{CFG}/gamelist/PornCategories.txt"),
+        "com.kept\n",
+    );
+    put(&env, &format!("{OLD}/thermal.conf"), "MODE=static");
+    put(&env, &format!("{OLD}/AppConfigs.txt"), "com.a:1:x\n");
+    put(
+        &env,
+        &format!("{OLD}/PornArchive/PornCategories.txt"),
+        "com.removed\n",
+    );
+
+    crate::migrate::run(&env, OLD, NEW).unwrap();
+
+    assert_eq!(get(&env, &format!("{CFG}/thermal.conf")), "MODE=auto");
+    assert_eq!(get(&env, &format!("{CFG}/gamelist/AppConfigs.json")), "{}");
+    assert_eq!(
+        get(&env, &format!("{CFG}/gamelist/PornCategories.txt")),
+        "com.kept"
+    );
+}
+
+#[test]
+fn a_broken_json_file_leaves_listed_games_on_the_global_profile() {
+    let cfg = Config::parse("HAL=1", "{not json", "com.a\n", "");
+    assert_eq!(cfg.profile_for("com.a"), Some(cfg.global_profile()));
 }

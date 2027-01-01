@@ -1,4 +1,4 @@
-use crate::config::{DIR, LOG, ORIGINALS, STATE};
+use crate::config::{APPS, CONF, DIR, GAMES, LOG, ORIGINALS, STATE, ZPOLICY};
 use crate::sys::Env;
 use std::fs;
 
@@ -19,12 +19,9 @@ pub fn save(env: &Env) -> std::io::Result<String> {
     }
     out += &format!("kernel: {}\n", env.run("uname", &["-r"]));
 
-    let mut files: Vec<String> = ["module.prop", "thermal.conf", "AppConfigs.txt", "zpolicy"]
-        .iter()
-        .map(|name| format!("{DIR}/{name}"))
-        .collect();
+    let mut files: Vec<String> = [CONF, APPS, GAMES, ZPOLICY, STATE].map(String::from).into();
     files.extend([
-        STATE.into(),
+        format!("{DIR}/module.prop"),
         format!("{LOG}.old"),
         LOG.into(),
         ORIGINALS.into(),
