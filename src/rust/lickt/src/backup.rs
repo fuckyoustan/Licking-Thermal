@@ -122,7 +122,7 @@ impl Backup {
     }
 }
 
-fn boot_id(env: &Env) -> String {
+pub(crate) fn boot_id(env: &Env) -> String {
     env.read("/proc/sys/kernel/random/boot_id")
         .unwrap_or_default()
 }

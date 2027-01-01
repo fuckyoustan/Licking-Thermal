@@ -238,18 +238,6 @@ fn read_only_nodes_stay_read_only_after_restore() {
 }
 
 #[test]
-fn fast_charge_restores_the_values_seen_before_it() {
-    let env = fake("charge");
-    let node = "/sys/class/power_supply/battery/current_max";
-    put(&env, node, "1500000");
-    crate::charge::enable(&env);
-    assert_eq!(get(&env, node), "5750000");
-    crate::charge::enable(&env);
-    crate::charge::disable(&env);
-    assert_eq!(get(&env, node), "1500000");
-}
-
-#[test]
 fn joyose_is_reinstalled_only_if_it_was_installed_at_backup() {
     let env = fake("joyose").reply("getprop ro.product.manufacturer", "Xiaomi");
     let backup = Backup::capture(&env, Chip::Qualcomm);
@@ -361,4 +349,118 @@ fn real_bind_and_unbind_use_the_kernel() {
     assert_eq!(fs::read_to_string(&target).unwrap(), "empty");
     env.unbind_all(&targets);
     assert_eq!(fs::read_to_string(&target).unwrap(), "stock");
+}
+
+const BAT: &str = "/sys/class/power_supply/battery";
+
+fn charger(name: &str) -> Env {
+    let env = fake(name);
+    for (node, v) in [
+        ("status", "Charging"),
+        ("temp", "350"),
+        ("voltage_max", "4450000"),
+        ("temp_warm", "450"),
+        ("charge_control_limit", "0"),
+        ("constant_charge_current_max", "3000000"),
+        ("input_current_limit", "2000000"),
+    ] {
+        put(&env, &format!("{BAT}/{node}"), v);
+    }
+    put(&env, "/sys/class/power_supply/usb/current_max", "500000");
+    env
+}
+
+fn current(env: &Env) -> String {
+    get(env, &format!("{BAT}/constant_charge_current_max"))
+}
+
+#[test]
+fn fast_charge_raises_only_the_battery_current() {
+    let env = charger("only-current");
+    crate::charge::enable(&env);
+    assert_eq!(current(&env), "5750000");
+    assert_eq!(get(&env, &format!("{BAT}/input_current_limit")), "5750000");
+    for (node, stock) in [
+        ("voltage_max", "4450000"),
+        ("temp_warm", "450"),
+        ("charge_control_limit", "0"),
+    ] {
+        assert_eq!(get(&env, &format!("{BAT}/{node}")), stock, "{node}");
+    }
+    assert_eq!(
+        get(&env, "/sys/class/power_supply/usb/current_max"),
+        "500000"
+    );
+    crate::charge::disable(&env);
+    assert_eq!(current(&env), "3000000");
+}
+
+#[test]
+fn a_higher_stock_limit_is_not_lowered() {
+    let env = charger("higher");
+    put(
+        &env,
+        &format!("{BAT}/constant_charge_current_max"),
+        "8000000",
+    );
+    crate::charge::enable(&env);
+    assert_eq!(current(&env), "8000000");
+}
+
+#[test]
+fn a_flapping_status_changes_nothing() {
+    let env = charger("flap");
+    let mut c = crate::charge::Controller::default();
+    for i in 0..8 {
+        let status = if i % 2 == 0 {
+            "Charging"
+        } else {
+            "Not charging"
+        };
+        put(&env, &format!("{BAT}/status"), status);
+        assert_eq!(c.step(&env, true), None);
+    }
+    assert_eq!(current(&env), "3000000");
+}
+
+#[test]
+fn hot_battery_stops_fast_charge_at_once_and_waits_to_cool() {
+    let env = charger("hot");
+    let mut c = crate::charge::Controller::default();
+    assert_eq!(c.step(&env, true), None);
+    assert_eq!(c.step(&env, true), Some(true));
+    put(&env, &format!("{BAT}/temp"), "450");
+    assert_eq!(c.step(&env, true), Some(false));
+    assert_eq!(current(&env), "3000000");
+    put(&env, &format!("{BAT}/temp"), "430");
+    assert_eq!(c.step(&env, true), None);
+    assert_eq!(c.step(&env, true), None);
+    put(&env, &format!("{BAT}/temp"), "419");
+    assert_eq!(c.step(&env, true), None);
+    assert_eq!(c.step(&env, true), Some(true));
+}
+
+#[test]
+fn unknown_battery_temperature_keeps_fast_charge_off() {
+    let env = charger("no-temp");
+    fs::remove_file(env.path(&format!("{BAT}/temp"))).unwrap();
+    let mut c = crate::charge::Controller::default();
+    c.step(&env, true);
+    assert_eq!(c.step(&env, true), None);
+}
+
+#[test]
+fn a_charge_backup_from_another_boot_is_discarded() {
+    let env = charger("stale");
+    crate::charge::enable(&env);
+    put(&env, "/proc/sys/kernel/random/boot_id", "boot-b");
+    put(
+        &env,
+        &format!("{BAT}/constant_charge_current_max"),
+        "1000000",
+    );
+    crate::charge::disable(&env);
+    assert_eq!(current(&env), "1000000");
+    crate::charge::enable(&env);
+    assert_eq!(current(&env), "5750000");
 }

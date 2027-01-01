@@ -3,8 +3,8 @@ use crate::sys::Env;
 use std::fs;
 
 pub const NORMAL: &str = "😴 Normal mode Apply";
-pub const CHARGE_ON: &str = "⚡ Fast Charge Enabled: turn off temp for better current";
-pub const CHARGE_OFF: &str = "🔋 Fast Charge Disabled: Restoring normal thermal state.";
+pub const CHARGE_ON: &str = "⚡ Fast Charge Enabled: higher battery current";
+pub const CHARGE_OFF: &str = "🔋 Fast Charge Disabled: Restoring normal charging current.";
 
 pub fn applied(aggressive: bool, app: &str) -> String {
     let level = if aggressive {

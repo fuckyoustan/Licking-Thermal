@@ -104,7 +104,7 @@ fn daemon(env: &Env) {
     let mut screen = monitor::Screen::find(env);
     let mut wanted: Option<Profile> = None;
     let mut name = String::new();
-    let mut charging = false;
+    let mut charger = charge::Controller::default();
     let mut active = false;
     loop {
         let config = Config::load(env);
@@ -148,26 +148,15 @@ fn daemon(env: &Env) {
             status::publish(env, change.is_some());
         }
 
-        let plugged = config.fast_charge
-            && !config.static_mode
-            && env
-                .read("/sys/class/power_supply/battery/status")
-                .as_deref()
-                == Some("Charging");
-        if plugged != charging {
-            if plugged {
-                charge::enable(env);
-                status::notify(env, "FastCharge", status::CHARGE_ON);
+        let requested = config.fast_charge && !config.static_mode;
+        if let Some(on) = charger.step(env, requested) {
+            let (notice, line) = if on {
+                (status::CHARGE_ON, "fast charge on")
             } else {
-                charge::disable(env);
-                status::notify(env, "FastCharge", status::CHARGE_OFF);
-            }
-            charging = plugged;
-            log(if plugged {
-                "fast charge on"
-            } else {
-                "fast charge off"
-            });
+                (status::CHARGE_OFF, "fast charge off")
+            };
+            status::notify(env, "FastCharge", notice);
+            log(line);
         }
         sleep(POLL);
     }

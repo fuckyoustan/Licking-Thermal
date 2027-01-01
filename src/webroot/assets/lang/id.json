@@ -84,7 +84,7 @@
     },
     "fastCharge": {
       "title": "Pengisian Cepat",
-      "text": "Mematikan beberapa sensor suhu untuk memaksa kecepatan pengisian daya maksimum tanpa henti."
+      "text": "Menaikkan arus pengisian baterai. Mati saat suhu baterai mencapai 45°C."
     },
     "zonePolicy": {
       "title": "Thermal Policy",

@@ -80,7 +80,7 @@
     },
     "fastCharge": {
       "title": "Fast Charge",
-      "text": "Turns off some temperature sensors to force maximum charging speed."
+      "text": "Raises the battery charging current. Turns off when the battery reaches 45°C."
     },
     "modeOptions": {
       "title": "Operation Mode",

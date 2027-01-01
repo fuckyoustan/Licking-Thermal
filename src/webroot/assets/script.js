@@ -372,7 +372,7 @@ const infoContentFallback = {
   zonePolicy: { title: "Thermal Policy", text: "Sets how the system reacts to temps." },
   thermalZone: { title: "Thermal Zone", text: "Kill Thermal Zone: Kill all thermal zones.\nSpoof to 30°C: Spoof thermal zone temperature to 30°C." },
   kernelPanic: { title: "Disable Kernel Panic", text: "Prevents random reboots by ignoring minor system crashes. Useful for fixing stability issues." },
-  fastCharge: { title: "Fast Charge", text: "Turns off some temperature sensors to force maximum charging speed." },
+  fastCharge: { title: "Fast Charge", text: "Raises the battery charging current. Turns off when the battery reaches 45°C." },
   disableHal: { title: "Disable Thermal HAL", text: "Stops hardware thermal services. Only available when Aggressive Mode is ON. Uses bind mounts." }
 };
 

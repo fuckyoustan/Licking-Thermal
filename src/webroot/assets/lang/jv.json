@@ -80,7 +80,7 @@
     },
     "fastCharge": {
       "title": "Ngecas Cepet",
-      "text": "Mateni sawetara sensor suhu ben kacepetan ngecas HP iso mentok terus masio panase ra karuan."
+      "text": "Ngunggahake arus ngecas baterai. Mati yen suhu baterai tekan 45°C."
     },
     "modeOptions": {
       "title": "Mode Operasi",
