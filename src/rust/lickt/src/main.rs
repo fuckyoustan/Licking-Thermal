@@ -3,6 +3,7 @@ mod charge;
 mod chip;
 mod config;
 mod monitor;
+mod report;
 mod status;
 mod sys;
 #[cfg(test)]
@@ -10,7 +11,7 @@ mod tests;
 mod tweaks;
 
 use backup::Backup;
-use config::{Config, Profile, DIR};
+use config::{Config, Profile, DIR, LOG, STATE};
 use monitor::Decider;
 use std::fs;
 use std::io::Write;
@@ -35,7 +36,11 @@ fn main() {
             Some(b) => tweaks::set_panic(&env, state == "on", &b),
             None => fail("no backup yet, wait for the daemon to start"),
         },
-        _ => fail("usage: lickt daemon | policy <name> | panic on|off"),
+        ["report"] => match report::save(&env) {
+            Ok(path) => println!("{path}"),
+            Err(e) => fail(&e.to_string()),
+        },
+        _ => fail("usage: lickt daemon | policy <name> | panic on|off | report"),
     }
 }
 
@@ -45,12 +50,12 @@ fn fail(message: &str) -> ! {
 }
 
 fn log(message: &str) {
-    let path = format!("{DIR}/LickT.log");
-    if fs::metadata(&path).is_ok_and(|m| m.len() > LOG_LIMIT) {
-        let _ = fs::rename(&path, format!("{path}.old"));
+    Env::real().create_parent(LOG);
+    if fs::metadata(LOG).is_ok_and(|m| m.len() > LOG_LIMIT) {
+        let _ = fs::rename(LOG, format!("{LOG}.old"));
     }
     let stamp = Env::real().run("date", &["+%m-%d %H:%M:%S"]);
-    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(path) {
+    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(LOG) {
         let _ = writeln!(f, "[{stamp}] {message}");
     }
 }
@@ -77,7 +82,7 @@ fn daemon(env: &Env) {
     sleep(Duration::from_secs(10));
 
     let chip = chip::detect(env);
-    let was_active = env.read(&format!("{DIR}/CurrentState")).as_deref() == Some("Horny");
+    let was_active = env.read(STATE).as_deref() == Some("Horny");
     let backup = Backup::load_or_capture(env, chip);
     log(&format!(
         "started: chip {chip:?}, {} values backed up",

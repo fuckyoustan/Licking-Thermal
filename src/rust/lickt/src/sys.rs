@@ -46,6 +46,12 @@ impl Env {
         self.root.join(p.trim_start_matches('/'))
     }
 
+    pub fn create_parent(&self, p: &str) {
+        if let Some(parent) = self.path(p).parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+    }
+
     pub fn read(&self, p: &str) -> Option<String> {
         fs::read_to_string(self.path(p))
             .ok()

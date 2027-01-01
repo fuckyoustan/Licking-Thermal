@@ -1,8 +1,6 @@
 use crate::backup::boot_id;
-use crate::config::DIR;
+use crate::config::CHARGE_BACKUP as FILE;
 use crate::sys::Env;
-
-const FILE: &str = "/data/adb/modules/LickingT/chargebackup.txt";
 
 const BATTERY: &str = "/sys/class/power_supply/battery";
 
@@ -45,7 +43,7 @@ pub fn enable(env: &Env) {
             .iter()
             .filter_map(|(p, _)| env.read(p).map(|v| format!("{p}\t{v}\n"))),
     );
-    let _ = std::fs::create_dir_all(env.path(DIR));
+    env.create_parent(FILE);
     // Without a backup on disk a crash would leave no way back, so nothing is raised.
     if std::fs::write(env.path(FILE), saved).is_err() {
         return;

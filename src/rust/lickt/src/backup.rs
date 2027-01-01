@@ -1,9 +1,7 @@
 use crate::chip::{self, Chip};
-use crate::config::DIR;
+use crate::config::ORIGINALS as FILE;
 use crate::sys::Env;
 use crate::tweaks;
-
-pub const FILE: &str = "/data/adb/modules/LickingT/originals.backup";
 
 /// Stock state of everything the tweaks change. Read from disk once, then kept in memory.
 #[derive(Default)]
@@ -107,7 +105,7 @@ impl Backup {
         out.extend(self.hal_files.iter().map(|p| format!("hal\t{p}\n")));
         out.push_str(&format!("joyose\t{}\n", u8::from(self.joyose)));
         out.push_str(&format!("xiaomi\t{}\n", u8::from(self.xiaomi)));
-        let _ = std::fs::create_dir_all(env.path(DIR));
+        env.create_parent(FILE);
         let tmp = env.path(&format!("{FILE}.tmp"));
         if std::fs::write(&tmp, out).is_ok() {
             let _ = std::fs::rename(tmp, env.path(FILE));

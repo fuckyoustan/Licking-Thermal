@@ -61,7 +61,6 @@
   "toastPolicyUpdated": "ポリシーを更新しました",
   "toastFailed": "失敗しました",
   "toastLogSaved": "ログをDownloadに保存しました",
-  "toastLogNotFound": "ログファイルが見つかりません",
   "toastLogSaveFailed": "ログの保存に失敗しました",
   "bannerSaving": "バナーを保存中...",
   "bannerSaved": "バナーを更新しました",

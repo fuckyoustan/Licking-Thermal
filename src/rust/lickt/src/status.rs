@@ -1,4 +1,4 @@
-use crate::config::DIR;
+use crate::config::{DIR, STATE};
 use crate::sys::Env;
 use std::fs;
 
@@ -23,7 +23,8 @@ pub fn notify(env: &Env, tag: &str, text: &str) {
 /// Writes the state file for the WebUI and the status tag in module.prop.
 pub fn publish(env: &Env, active: bool) {
     let state = if active { "Horny" } else { "NotHorny" };
-    let _ = fs::write(env.path(&format!("{DIR}/CurrentState")), state);
+    env.create_parent(STATE);
+    let _ = fs::write(env.path(STATE), state);
     let prop = env.path(&format!("{DIR}/module.prop"));
     let Ok(text) = fs::read_to_string(&prop) else {
         return;

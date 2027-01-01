@@ -345,7 +345,7 @@ const io = {
 const CONFIG_FILE_PATH = "/data/adb/modules/LickingT/thermal.conf";
 const PORN_ARCHIVE_PATH = "/data/adb/modules/LickingT/PornArchive/PornCategories.txt";
 const APP_CONFIGS_PATH = "/data/adb/modules/LickingT/AppConfigs.txt";
-const STATUS_FILE_PATH = "/data/adb/modules/LickingT/CurrentState";
+const STATUS_FILE_PATH = "/data/adb/.config/LickingT/API/CurrentState";
 const DAEMON_BIN = "/data/adb/modules/LickingT/system/bin/LickT";
 
 /* === I18N (TRANSLATION) === */
@@ -1397,16 +1397,12 @@ async function init() {
   document.getElementById('dev-btn-github')?.addEventListener('click', (e) => window.openExternalLink('https://github.com/fuckyoustan', e));
   document.getElementById('dev-btn-telegram')?.addEventListener('click', (e) => window.openExternalLink('tg://resolve?domain=EverythingAboutArchive', e));
 
-  /* --- Home: Save Log — salin LickT.log dari folder module ke penyimpanan internal
-     (folder Download). File dicek dulu agar toast error lebih jelas. --- */
+  /* The daemon binary bundles logs, config and the last kernel crash into one file. */
   document.getElementById('btn-savelog')?.addEventListener('click', async (e) => {
     e.preventDefault();
-    const src = `${MODULE_DIR}/LickT.log`;
-    const dest = '/sdcard/Download/LickT.log';
     try {
-      const ada = await exec(`[ -f '${src}' ] && echo 1 || echo 0`);
-      if (ada.trim() !== '1') { toast(tt('toastLogNotFound', 'Log file not found')); return; }
-      await exec(`mkdir -p /sdcard/Download && cp '${src}' '${dest}'`);
+      const path = await exec(`${DAEMON_BIN} report`);
+      if (!path.trim()) throw new Error('empty result');
       toast(tt('toastLogSaved', 'Log saved to Download'));
     } catch (err) {
       toast(tt('toastLogSaveFailed', 'Failed to save log') + `: ${err.message}`);

@@ -3,6 +3,17 @@ use std::collections::{HashMap, HashSet};
 
 pub const DIR: &str = "/data/adb/modules/LickingT";
 
+/// Runtime files live outside the module so an update does not wipe them.
+macro_rules! data {
+    ($file:literal) => {
+        concat!("/data/adb/.config/LickingT/", $file)
+    };
+}
+pub const LOG: &str = data!("debug/LickT.log");
+pub const STATE: &str = data!("API/CurrentState");
+pub const ORIGINALS: &str = data!("originals.backup");
+pub const CHARGE_BACKUP: &str = data!("chargebackup.txt");
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Profile {
     pub aggressive: bool,

@@ -61,7 +61,6 @@
   "toastPolicyUpdated": "Policy updated",
   "toastFailed": "Failed",
   "toastLogSaved": "Log saved to Download",
-  "toastLogNotFound": "Log file not found",
   "toastLogSaveFailed": "Failed to save log",
   "bannerSaving": "Saving banner...",
   "bannerSaved": "Banner updated",

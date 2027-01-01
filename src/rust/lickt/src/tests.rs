@@ -105,7 +105,7 @@ fn backup_is_not_overwritten_within_the_same_boot() {
 fn restore_works_from_memory_after_the_file_is_gone() {
     let env = fake("memory");
     let backup = Backup::load_or_capture(&env, Chip::Qualcomm);
-    fs::remove_file(env.path(crate::backup::FILE)).unwrap();
+    fs::remove_file(env.path(crate::config::ORIGINALS)).unwrap();
     tweaks::apply(&env, Chip::Qualcomm, &aggressive(false), &backup);
     tweaks::restore(&env, Chip::Qualcomm, &backup, None);
     assert_eq!(get(&env, KGSL), "1");
@@ -463,4 +463,75 @@ fn a_charge_backup_from_another_boot_is_discarded() {
     assert_eq!(current(&env), "1000000");
     crate::charge::enable(&env);
     assert_eq!(current(&env), "5750000");
+}
+
+#[test]
+fn runtime_files_live_under_adb_config() {
+    let env = charger("layout");
+    crate::status::publish(&env, true);
+    crate::backup::Backup::load_or_capture(&env, Chip::Qualcomm);
+    crate::charge::enable(&env);
+    for file in ["API/CurrentState", "originals.backup", "chargebackup.txt"] {
+        let path = format!("/data/adb/.config/LickingT/{file}");
+        assert!(env.path(&path).is_file(), "{file}");
+    }
+}
+
+#[test]
+fn report_gathers_logs_config_and_last_crash() {
+    let env = fake("report")
+        .reply("getprop ro.product.model", "Redmi Test")
+        .reply("getprop sys.boot.reason", "kernel_panic");
+    put(&env, "/data/adb/modules/LickingT/thermal.conf", "MODE=auto");
+    put(
+        &env,
+        "/data/adb/.config/LickingT/debug/LickT.log.old",
+        "older line",
+    );
+    put(
+        &env,
+        "/data/adb/.config/LickingT/debug/LickT.log",
+        "newer line",
+    );
+    put(
+        &env,
+        "/sys/fs/pstore/console-ramoops-0",
+        "Kernel panic - not syncing",
+    );
+    put(
+        &env,
+        "/sys/fs/pstore/pmsg-ramoops-0",
+        "private userspace text",
+    );
+    fs::write(
+        env.path("/sys/fs/pstore/dmesg-ramoops-0"),
+        b"oops \xff\xfe end",
+    )
+    .unwrap();
+
+    let path = crate::report::save(&env).unwrap();
+    assert_eq!(path, "/sdcard/Download/LickT-report.txt");
+    let text = fs::read_to_string(env.path(&path)).unwrap();
+    for part in [
+        "Redmi Test",
+        "kernel_panic",
+        "MODE=auto",
+        "older line",
+        "newer line",
+        "Kernel panic - not syncing",
+        "oops ",
+    ] {
+        assert!(text.contains(part), "{part}");
+    }
+    assert!(!text.contains("private userspace text"));
+    assert!(text.find("older line") < text.find("newer line"));
+}
+
+#[test]
+fn report_keeps_only_the_end_of_a_huge_crash_log() {
+    let env = fake("report-huge");
+    let huge = format!("START{}END", "x".repeat(400 * 1024));
+    put(&env, "/sys/fs/pstore/console-ramoops-0", &huge);
+    let text = fs::read_to_string(env.path(&crate::report::save(&env).unwrap())).unwrap();
+    assert!(text.contains("END") && !text.contains("START"));
 }
