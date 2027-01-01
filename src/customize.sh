@@ -112,8 +112,12 @@ rm -f "$MODPATH/system/bin/LickT-arm" "$MODPATH/system/bin/LickT-arm64" \
       "$MODPATH/system/bin/LickT-arm.sha256" "$MODPATH/system/bin/LickT-arm64.sha256"
 set_perm "$MODPATH/system/bin/LickT" 0 0 0755 || abort "! Failed to set binary permissions"
 ui_print " Installed    : /system/bin/LickT"
-"$MODPATH/system/bin/LickT" migrate /data/adb/modules/LickingT "$MODPATH" \
-    || ui_print "! Could not copy settings to /data/adb/.config/LickingT"
+# The game list is only read from /data/adb/.config, so the module copy goes once it is merged.
+if "$MODPATH/system/bin/LickT" migrate /data/adb/modules/LickingT "$MODPATH"; then
+    rm -rf "$MODPATH/PornArchive"
+else
+    ui_print "! Could not copy settings to /data/adb/.config/LickingT"
+fi
 sleep 0.3
 ui_print ""
 ui_print "======================================"
